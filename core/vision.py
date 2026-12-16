@@ -2,9 +2,9 @@
 
 特性：
 - 兼容 Windows 中文路径的图片读取与保存（避免 cv2.imread/imwrite 中文乱码失败）
-- 支持单点最佳匹配（find_one）与多点去重匹配（find_all）
+- 支持单点最佳匹配（find_one）与多点去重匹配（find_all），均支持局部 ROI 加速与防误判
 - 支持按平台子目录（templates/<platform>/）加载模板并缓存
-- 支持保存带识别框与置信度的调试图到 debug/
+- 支持保存带识别框与置信度的调试图到 debug/，并自动按 max_debug_images 上限清理旧图，防止占满硬盘
 """
 
 from __future__ import annotations
@@ -21,10 +21,12 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
+ROI = Tuple[int, int, int, int]  # (x1, y1, x2, y2)
+
 
 @dataclass(frozen=True)
 class MatchResult:
-    """模板匹配命中结果。"""
+    """模板匹配命中结果（坐标始终为整张截图坐标系）。"""
 
     template_name: str
     x: int  # 中心点 X
@@ -79,6 +81,7 @@ class VisionEngine:
         min_distance_px: int = 30,
         debug_dir: str | Path = "debug",
         save_debug: bool = False,
+        max_debug_images: int = 10,
     ) -> None:
         self.template_root = Path(template_dir)
         self.platform = platform
@@ -88,6 +91,7 @@ class VisionEngine:
         self.min_distance_px = min_distance_px
         self.debug_dir = Path(debug_dir)
         self.save_debug = save_debug
+        self.max_debug_images = max(1, int(max_debug_images))
         self._cache: Dict[str, Optional[np.ndarray]] = {}
 
     def clear_cache(self) -> None:
@@ -98,7 +102,6 @@ class VisionEngine:
         platform_path = self.platform_dir / filename
         if platform_path.exists():
             return platform_path
-        # 若平台目录没有，尝试根目录通用模板
         return self.template_root / filename
 
     def load_template(self, name: str) -> Optional[np.ndarray]:
@@ -115,37 +118,49 @@ class VisionEngine:
         self._cache[name] = img
         return img
 
-    def _prepare(self, img: np.ndarray) -> np.ndarray:
+    def _prepare(self, img: np.ndarray, edge: bool = False) -> np.ndarray:
+        if edge:
+            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+            return cv2.Canny(gray, 60, 150)
         if self.grayscale and img.ndim == 3:
             return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         return img
+
+    @staticmethod
+    def _crop_roi(screenshot: np.ndarray, roi: Optional[ROI]) -> Tuple[np.ndarray, int, int]:
+        if roi is None:
+            return screenshot, 0, 0
+        h, w = screenshot.shape[:2]
+        x1 = max(0, min(w, int(roi[0])))
+        y1 = max(0, min(h, int(roi[1])))
+        x2 = max(x1, min(w, int(roi[2])))
+        y2 = max(y1, min(h, int(roi[3])))
+        return screenshot[y1:y2, x1:x2], x1, y1
 
     def find_one(
         self,
         screenshot: np.ndarray,
         template_name: str,
         threshold: Optional[float] = None,
+        roi: Optional[ROI] = None,
+        edge: bool = False,
     ) -> Optional[MatchResult]:
-        """在截图中查找指定模板的最佳匹配。"""
+        """在截图（或指定 ROI 区域）中查找指定模板的最佳匹配。
+
+        edge=True 时使用 Canny 边缘特征匹配，适合半透明 UI 图标叠加在动态 3D 背景上的场景。
+        """
         tpl = self.load_template(template_name)
         if tpl is None:
             return None
 
         th = self.threshold if threshold is None else threshold
-        src = self._prepare(screenshot)
-        needle = self._prepare(tpl)
+        sub_img, off_x, off_y = self._crop_roi(screenshot, roi)
+        src = self._prepare(sub_img, edge=edge)
+        needle = self._prepare(tpl, edge=edge)
 
         sh, sw = src.shape[:2]
         nh, nw = needle.shape[:2]
-        if nh > sh or nw > sw:
-            logger.warning(
-                "模板 '%s' (%dx%d) 大于当前截图 (%dx%d)，跳过匹配。",
-                template_name,
-                nw,
-                nh,
-                sw,
-                sh,
-            )
+        if nh > sh or nw > sw or sh == 0 or sw == 0:
             return None
 
         res = cv2.matchTemplate(src, needle, cv2.TM_CCOEFF_NORMED)
@@ -153,8 +168,8 @@ class VisionEngine:
         if max_val < th:
             return None
 
-        cx = int(max_loc[0] + nw // 2)
-        cy = int(max_loc[1] + nh // 2)
+        cx = int(off_x + max_loc[0] + nw // 2)
+        cy = int(off_y + max_loc[1] + nh // 2)
         match = MatchResult(
             template_name=template_name,
             x=cx,
@@ -167,25 +182,43 @@ class VisionEngine:
             self.save_debug_image(screenshot, [match], tag=f"one_{template_name}")
         return match
 
+    def classify_best(
+        self,
+        screenshot: np.ndarray,
+        template_names: List[str],
+        threshold: float = 0.32,
+        roi: Optional[ROI] = None,
+        edge: bool = True,
+    ) -> Optional[MatchResult]:
+        """在多个候选模板中找出得分最高且超过阈值的唯一最佳状态（适用于半透明情境交互按钮分类）。"""
+        best: Optional[MatchResult] = None
+        for name in template_names:
+            m = self.find_one(screenshot, name, threshold=threshold, roi=roi, edge=edge)
+            if m is not None and (best is None or m.score > best.score):
+                best = m
+        return best
+
     def find_all(
         self,
         screenshot: np.ndarray,
         template_name: str,
         threshold: Optional[float] = None,
         max_count: int = 30,
+        roi: Optional[ROI] = None,
     ) -> List[MatchResult]:
-        """在截图中查找指定模板的所有非重叠匹配，按置信度从高到低排序。"""
+        """在截图（或指定 ROI 区域）中查找指定模板的所有非重叠匹配。"""
         tpl = self.load_template(template_name)
         if tpl is None:
             return []
 
         th = self.threshold if threshold is None else threshold
-        src = self._prepare(screenshot)
+        sub_img, off_x, off_y = self._crop_roi(screenshot, roi)
+        src = self._prepare(sub_img)
         needle = self._prepare(tpl)
 
         sh, sw = src.shape[:2]
         nh, nw = needle.shape[:2]
-        if nh > sh or nw > sw:
+        if nh > sh or nw > sw or sh == 0 or sw == 0:
             return []
 
         res = cv2.matchTemplate(src, needle, cv2.TM_CCOEFF_NORMED)
@@ -194,7 +227,7 @@ class VisionEngine:
             return []
 
         candidates = [
-            (float(res[y, x]), int(x + nw // 2), int(y + nh // 2))
+            (float(res[y, x]), int(off_x + x + nw // 2), int(off_y + y + nh // 2))
             for y, x in zip(ys, xs)
         ]
         candidates.sort(key=lambda item: item[0], reverse=True)
@@ -223,13 +256,28 @@ class VisionEngine:
             self.save_debug_image(screenshot, matches, tag=f"all_{template_name}")
         return matches
 
+    def _prune_debug_dir(self) -> None:
+        """按修改时间清理超出 max_debug_images 上限的旧调试图片，防止占用硬盘。"""
+        if not self.debug_dir.exists():
+            return
+        files = sorted(
+            self.debug_dir.glob("*.png"),
+            key=lambda p: p.stat().st_mtime,
+        )
+        excess = len(files) - self.max_debug_images
+        for old_file in files[: max(0, excess)]:
+            try:
+                old_file.unlink()
+            except OSError:
+                pass
+
     def save_debug_image(
         self,
         screenshot: np.ndarray,
         matches: List[MatchResult],
         tag: str = "match",
     ) -> Path:
-        """在截图上绘制匹配框并保存到 debug 目录，便于排查识别问题。"""
+        """在截图上绘制匹配框并保存到 debug 目录，自动维持文件数上限。"""
         canvas = screenshot.copy()
         for m in matches:
             x1, y1, x2, y2 = m.box
@@ -249,4 +297,5 @@ class VisionEngine:
         ts = time.strftime("%Y%m%d_%H%M%S")
         out_path = self.debug_dir / f"{ts}_{self.platform}_{tag}.png"
         imwrite_unicode(out_path, canvas)
+        self._prune_debug_dir()
         return out_path

@@ -1,8 +1,9 @@
 """自动浇水任务（WaterTask）。
 
-执行策略：
-1. 若开启 prefer_one_click 且画面中存在「一键浇水」(water_all.png)，优先点击一键浇水；
-2. 否则扫描画面中所有需要浇水的水滴图标 (water_icon.png)，逐个点击完成浇水。
+同时支持：
+1. 3D 星宝农场右下角水壶主交互按钮（action_water.png）
+2. 「一键浇水」按钮（water_all.png）
+3. 画面内逐个水滴图标（water_icon.png）
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from .base import BaseFarmTask
+from .patrol_farm import _action_button_roi
 
 if TYPE_CHECKING:
     from core.bot import FarmBot
@@ -31,13 +33,14 @@ class WaterTask(BaseFarmTask):
         actions = 0
         screen = bot.screenshot()
 
-        # 1. 优先尝试“一键浇水”
+        # 1. 优先尝试“一键浇水”或 3D 右下角水壶按钮
         if prefer_one_click:
-            one_click = bot.vision.find_one(screen, "water_all")
-            if one_click is not None:
-                logger.info("识别到【一键浇水】按钮，直接执行一键浇水。")
-                bot.tap_match(one_click)
-                return 1
+            for tpl, roi in (("water_all", None), ("action_water", _action_button_roi(screen))):
+                one_click = bot.vision.find_one(screen, tpl, roi=roi)
+                if one_click is not None:
+                    logger.info("识别到浇水按钮 (%s)，执行浇水。", tpl)
+                    bot.tap_match(one_click)
+                    return 1
 
         # 2. 逐个点击待浇水的水滴图标
         icons = bot.vision.find_all(screen, "water_icon", max_count=max_clicks)

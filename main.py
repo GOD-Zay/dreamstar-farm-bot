@@ -123,11 +123,12 @@ def main() -> int:
         vision = VisionEngine(
             template_dir=template_dir,
             platform=platform,
-            threshold=float(vision_cfg.get("threshold", 0.82)),
+            threshold=float(vision_cfg.get("threshold", 0.80)),
             grayscale=bool(vision_cfg.get("grayscale", False)),
             min_distance_px=int(vision_cfg.get("min_distance_px", 30)),
             debug_dir=vision_cfg.get("debug_dir", "debug"),
             save_debug=save_debug,
+            max_debug_images=int(vision_cfg.get("max_debug_images", 10)),
         )
         bot = FarmBot(driver=driver, vision=vision, config=config)
         if args.loop:

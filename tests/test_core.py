@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import List, Tuple
@@ -11,6 +12,7 @@ import cv2
 import numpy as np
 
 from core.bot import FarmBot
+from core.tasks import TASK_REGISTRY
 from core.vision import VisionEngine, imwrite_unicode
 from drivers import (
     AndroidADBDriver,
@@ -23,7 +25,7 @@ from drivers import (
 
 
 def make_pattern(seed: int, size: Tuple[int, int] = (40, 40)) -> np.ndarray:
-    """生成具有独特纹理的合成按钮模板，避免纯色块导致的相关系数退化。"""
+    """生成具有独特纹理和清晰边缘轮廓的合成按钮模板。"""
     rng = np.random.default_rng(seed)
     w, h = size
     img = rng.integers(30, 230, size=(h, w, 3), dtype=np.uint8)
@@ -49,6 +51,8 @@ class MockDriver(DeviceDriver):
         self.frame = frame
         self.taps: List[Tuple[int, int]] = []
         self.swipes: List[Tuple[int, int, int, int, int]] = []
+        self.moves: List[Tuple[str, float]] = []
+        self.keys: List[str] = []
 
     def connect(self) -> None:
         return None
@@ -61,6 +65,12 @@ class MockDriver(DeviceDriver):
 
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
         self.swipes.append((x1, y1, x2, y2, duration_ms))
+
+    def move(self, direction: str, duration_sec: float = 0.45) -> None:
+        self.moves.append((direction, duration_sec))
+
+    def press_key(self, key: str, hold_sec: float = 0.08) -> None:
+        self.keys.append(key)
 
 
 class TestDreamStarFarmBot(unittest.TestCase):
@@ -77,6 +87,10 @@ class TestDreamStarFarmBot(unittest.TestCase):
         self.assertIsInstance(create_driver("ios", cfg), IOSWDADriver)
         with self.assertRaises(ValueError):
             create_driver("unknown_os", cfg)
+
+    def test_task_registry_contains_full_suite(self) -> None:
+        for expected in ("patrol_farm", "harvest", "plant", "water", "ranch", "sell"):
+            self.assertIn(expected, TASK_REGISTRY)
 
     def test_one_click_harvest_plant_water_flow(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,6 +124,7 @@ class TestDreamStarFarmBot(unittest.TestCase):
                 threshold=0.9,
                 debug_dir=debug_dir,
                 save_debug=True,
+                max_debug_images=3,
             )
             config = {
                 "dry_run": False,
@@ -129,7 +144,51 @@ class TestDreamStarFarmBot(unittest.TestCase):
 
             self.assertEqual(summary, {"harvest": 1, "plant": 3, "water": 1})
             self.assertEqual(driver.taps, [c_harvest, c_plant, c_seed, c_confirm, c_water])
-            self.assertTrue(any(debug_dir.glob("*.png")))
+            # 验证 max_debug_images=3 自动清理生效
+            self.assertLessEqual(len(list(debug_dir.glob("*.png"))), 3)
+
+    def test_patrol_farm_edge_classify_and_rare_crop_protection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tpl_root = Path(tmp) / "templates"
+            platform_dir = tpl_root / "mock"
+
+            canvas = np.full((600, 1000, 3), 25, dtype=np.uint8)
+            p_action_harvest = make_pattern(21, size=(60, 60))
+            p_action_water = make_pattern(22, size=(60, 60))
+            p_protect = make_pattern(23, size=(80, 30))
+
+            imwrite_unicode(platform_dir / "action_harvest.png", p_action_harvest)
+            imwrite_unicode(platform_dir / "action_water.png", p_action_water)
+            imwrite_unicode(platform_dir / "protect_bawanghua.png", p_protect)
+
+            # 右下角 ROI 内放入收获按钮，左上角信息卡 ROI 内放入受保护仙品作物标签
+            paste(canvas, p_action_harvest, (860, 480))
+            paste(canvas, p_protect, (40, 120))
+
+            driver = MockDriver(canvas)
+            vision = VisionEngine(template_dir=tpl_root, platform="mock", threshold=0.8)
+            config = {
+                "dry_run": False,
+                "action_delay_sec": 0.01,
+                "jitter_sec": 0.0,
+                "tap_jitter_px": 0,
+                "enabled_tasks": ["patrol_farm"],
+                "tasks": {
+                    "patrol_farm": {
+                        "patrol_rows": 0,
+                        "patrol_cols": 0,
+                        "edge_threshold": 0.35,
+                        "protect_templates": ["protect_bawanghua"],
+                    }
+                },
+            }
+
+            bot = FarmBot(driver=driver, vision=vision, config=config)
+            summary = bot.run_once()
+
+            # 受保护作物应跳过收获，点击列表为空
+            self.assertEqual(summary, {"patrol_farm": 0})
+            self.assertEqual(driver.taps, [])
 
     def test_multi_plot_and_dry_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -167,7 +226,6 @@ class TestDreamStarFarmBot(unittest.TestCase):
             summary = bot.run_once()
 
             self.assertEqual(summary, {"harvest": 2, "water": 3})
-            # dry_run 模式下不应真正调用 driver.tap
             self.assertEqual(driver.taps, [])
 
 

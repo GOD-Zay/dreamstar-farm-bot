@@ -1,8 +1,8 @@
 # 元梦之星 · 星宝农场跨平台自动化脚本 (`dreamstar-farm-bot`)
 
-一套面向《元梦之星》**星宝农场**的跨平台图像识别自动化框架，基于 **Python + OpenCV 模板匹配** 与 **多平台驱动解耦架构**。
+一套面向《元梦之星》**星宝农场**的跨平台图像识别自动化框架，基于 **Python + OpenCV（支持 Canny 边缘特征匹配，免疫 3D 半透明背景干扰）** 与 **多平台驱动解耦架构**。
 
-第一阶段已实现三大基础功能：**自动收菜、自动种菜、自动浇水**，并完整支持 **Windows PC 端、Windows 安卓模拟器、安卓真机、iPhone (iOS)** 四大平台，同时预留了清晰的插件式任务接口，方便后续继续扩展牧场养殖、除草除虫、商店补货等功能。
+已在 **WeGame PC 端真实《元梦之星》游戏窗口**完成端到端实测验证，支持 **智能巡田一条龙（收菜 / 种菜 / 浇水 + 仙品作物保护）、牧场养殖巡检、仓库自动批量售卖**，并完整覆盖 **Windows PC 端、Windows 安卓模拟器、安卓真机、iPhone (iOS)** 四大平台。
 
 > **合规提示**：本工具仅基于公开的屏幕图像识别与标准模拟输入接口（不修改游戏内存、不注入游戏进程、不绕过任何反作弊或验证机制），仅供个人学习与自动化研究使用。请遵守游戏用户协议，自行评估使用风险。
 
@@ -11,19 +11,19 @@
 ## 功能特性
 
 - **四大平台统一支持**：
-  - `pc`：Windows PC 端 / 网页云游戏（`mss` 高速截屏 + 窗口定位 + `pyautogui` 控制）
+  - `pc`：Windows PC 端 / WeGame / 网页云游戏（`mss` 高速截屏 + **精确窗口标题匹配** + `pyautogui` 点击与 WASD 移动；已内置 1600×900 窗口实测模板）
   - `emulator`：Windows 安卓模拟器（自动探测并连接 MuMu、雷电、蓝叠、夜神常见 ADB 端口）
   - `android`：安卓真机（USB 调试 / 无线 ADB，内存直出截屏不写手机存储）
   - `ios`：iPhone (iOS)（基于 WebDriverAgent HTTP API，无需越狱，自动换算 Retina 缩放比例）
-- **基础三大农场任务**：
-  - `harvest`（自动收菜）：支持优先点击「一键收获」或逐个识别成熟作物气泡，自动关闭收获后弹窗
-  - `plant`（自动种菜）：支持「一键种植」或逐块识别空地，自动选择目标种子并确认种植
-  - `water`（自动浇水）：支持「一键浇水」或逐个识别水滴图标
-- **配套工具与安全特性**：
-  - 内置**跨平台交互式模板采集工具**（`tools/capture_template.py`），直接从设备画面框选按钮保存
-  - 支持 `--dry-run` 模拟运行与 `debug/` 识别框标注图输出，方便上线前验证识别准确率
-  - 内置随机点击偏移与操作间隔抖动，支持单次巡检与 `--loop` 定时循环挂机
-  - 高度可扩展的 `BaseFarmTask` 架构，后续新增养殖等功能时四大平台自动同步生效
+- **实测打通的完整星宝农场任务体系**：
+  - `patrol_farm`（**3D 智能巡田一条龙，推荐**）：蛇形走位遍历农田，通过 **Canny 边缘竞争识别**精准判断右下角半透明主交互按钮状态，自动完成 **收菜 → 种菜（手持直种 / 打开养殖列表选种子）→ 浇水** 闭环；内置**珍稀/仙品作物保护**（如 `protect_bawanghua` 霸王吞吞花），遇到自动跳过不误收！
+  - `harvest` / `plant` / `water`：独立的收菜、种菜、浇水任务（兼容一键按钮、3D 主交互按钮及多点图标识别）
+  - `ranch`（**牧场养殖巡检**）：走位巡检牧场，自动识别并收获动物产物、投喂饲料
+  - `sell`（**仓库自动批量售卖**）：自动打开仓库（支持快捷键 `B`），按配置切换作物/动物/水产/加工标签并点击批量售卖后返回农场
+- **硬盘空间与安全保护**：
+  - 正常运行时截屏仅在内存中处理，**0 磁盘占用**
+  - 开启 `--dry-run` 或 `--save-debug` 时自动按 `max_debug_images`（默认 10 张）清理旧调试图，防止占满硬盘
+  - 内置跨平台交互式模板采集工具（`tools/capture_template.py`）
 
 ---
 
@@ -31,9 +31,9 @@
 
 - Python 3.10+
 - 各平台额外要求：
-  - **Windows PC 端**：无需额外工具，直接安装 Python 依赖即可
-  - **Windows 安卓模拟器 / 安卓真机**：需安装 [Android Platform-Tools (ADB)](https://developer.android.com/tools/releases/platform-tools) 并加入系统 `PATH`（或在 `config.yaml` 中指定 `adb.exe` 路径）；模拟器/手机需开启 **ADB 调试 / USB 调试**
-  - **iPhone (iOS)**：需在电脑端配合 [WebDriverAgent (WDA)](https://github.com/appium/WebDriverAgent) 与 `tidevice` / `pymobiledevice3` 将 WDA 转发至本地端口（默认 `http://127.0.0.1:8100`）
+  - **Windows PC 端（WeGame）**：如果游戏以管理员权限运行，请以**管理员身份**运行终端或启动脚本（避免 Windows UIPI 权限隔离拦截鼠标输入）；建议游戏窗口保持 1600×900 完整显示在主屏内
+  - **Windows 安卓模拟器 / 安卓真机**：需安装 [Android Platform-Tools (ADB)](https://developer.android.com/tools/releases/platform-tools) 并开启 ADB/USB 调试
+  - **iPhone (iOS)**：需在电脑端配合 WebDriverAgent (WDA) 与 `tidevice` 转发至本地端口（示例：`tidevice wdaproxy -B *** --port 8100`）
 
 ---
 
@@ -47,86 +47,55 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-*(若使用 iPhone 端，可额外安装 `pip install tidevice`)*
-
 ### 2. 创建本地配置文件
 
-将模板配置复制为 `config.yaml`（`config.yaml` 已加入 `.gitignore`，不会泄露你的本地设备配置）：
+将模板配置复制为 `config.yaml`（`config.yaml` 已加入 `.gitignore`，不会上传个人配置）：
 
 ```powershell
 copy config.example.yaml config.yaml
 ```
 
-按你的设备情况编辑 `config.yaml` 中的 `drivers` 配置（示例占位符如 WDA BundleID 或设备序列号请勿提交到公开仓库）：
-- **PC 端**：确认 `drivers.pc.window_title` 包含你的游戏窗口标题关键字（默认 `"元梦之星"`）
-- **安卓模拟器**：保持 `emulator_type: "auto"` 自动探测，或手动指定 `serial: "127.0.0.1:16384"`
-- **安卓真机**：数据线连接电脑并允许 USB 调试，`serial` 留空会自动选用第一台在线设备
-- **iPhone**：先在终端运行 `tidevice wdaproxy -B *** --port 8100`（将 `***` 替换为你的 WDA BundleID），确认 `http://127.0.0.1:8100/status` 可访问
+按需在 `config.yaml` 中调整：
+- `enabled_tasks`：默认 `["patrol_farm"]`，可按需追加 `ranch`（牧场养殖）、`sell`（仓库批量售卖）
+- `tasks.patrol_farm.patrol_rows` / `patrol_cols`：按你的农田行列大小调整蛇形巡田范围
+- `tasks.patrol_farm.protect_templates`：配置不想被自动收掉的展示型/仙品作物模板
 
-### 3. 采集按钮模板图片（关键步骤）
+### 3. 采集按钮模板图片
 
-由于不同设备和分辨率下按钮像素尺寸不同，首次使用前请打开游戏进入**星宝农场**，运行内置截图采集工具框选按钮：
+- **Windows PC 端（1600×900 窗口）**：仓库已内置 17 个实测按钮模板（位于 `templates/pc/`），可直接 `--dry-run` 测试；
+- **其他分辨率或移动端平台**：打开游戏进入星宝农场后，运行内置截图工具框选保存按钮：
 
 ```powershell
-# 示例：以安卓模拟器为例，采集“一键收获”按钮
-python tools/capture_template.py --platform emulator --name harvest_all
-
-# 依次按需采集：harvest_bubble / plant_all / empty_plot / seed_target / plant_confirm / water_all / water_icon
-python tools/capture_template.py --platform emulator --name plant_all
-python tools/capture_template.py --platform emulator --name seed_target
-python tools/capture_template.py --platform emulator --name water_all
+python tools/capture_template.py --platform emulator --name action_harvest
 ```
-
-> 更多模板命名规范请参阅 [`templates/README.md`](templates/README.md)。
 
 ---
 
 ## 使用方法
 
-### 1. 先用模拟模式验证识别效果（强烈推荐）
+### 1. 先用模拟模式验证识别效果（不真正点击）
 
 ```powershell
-# 只截屏识别并输出标注图到 debug/，不实际点击
-python main.py --platform emulator --dry-run
+python main.py --platform pc --tasks patrol_farm --dry-run
 ```
 
-检查 `debug/` 目录下的标注图，确认绿框和红点准确落在按钮上后再正式运行。
-
-### 2. 正式运行（四大平台命令）
+### 2. 正式运行
 
 ```powershell
-# Windows PC 端（单次执行 / 循环挂机）
-python main.py --platform pc
-python main.py --platform pc --loop --interval 120
+# 3D 智能巡田一条龙（单次 / 循环定时挂机）
+python main.py --platform pc --tasks patrol_farm
+python main.py --platform pc --tasks patrol_farm --loop --interval 120
 
-# Windows 安卓模拟器
+# 组合运行：巡田收种浇 + 牧场巡检 + 仓库批量售卖
+python main.py --platform pc --tasks patrol_farm ranch sell
+
+# 安卓模拟器 / 安卓真机 / iPhone 端
 python main.py --platform emulator --loop --interval 120
-
-# 安卓真机
 python main.py --platform android --loop --interval 120
-
-# iPhone (iOS)
 python main.py --platform ios --loop --interval 120
-
-# 仅执行指定任务（例如只收菜和浇水）
-python main.py --platform emulator --tasks harvest water
 ```
 
-Windows 用户也可以直接双击项目根目录对应的快捷启动脚本：
-- `run_pc.bat`（Windows PC 端）
-- `run_emulator.bat`（Windows 安卓模拟器）
-- `run_android.bat`（安卓真机）
-- `run_ios.bat`（iPhone iOS 端）
-
----
-
-## 后续如何扩展新功能（例如：牧场养殖）
-
-项目采用**驱动与业务解耦**架构，后续新增功能只需 3 步，4 个平台自动生效：
-
-1. 在 `core/tasks/` 下新建任务文件（如 `ranch.py`），继承 `BaseFarmTask` 并实现 `run(self, bot)` 方法；
-2. 在 `core/tasks/__init__.py` 的 `TASK_REGISTRY` 中注册该任务；
-3. 在 `config.yaml` 的 `enabled_tasks` 中追加任务名（如 `- ranch`），并采集对应按钮模板即可。
+Windows 用户也可直接双击根目录的快捷脚本：`run_pc.bat`、`run_emulator.bat`、`run_android.bat`、`run_ios.bat`。
 
 ---
 

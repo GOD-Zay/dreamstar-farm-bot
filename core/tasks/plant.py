@@ -1,9 +1,9 @@
 """自动种菜任务（PlantTask）。
 
-执行策略：
-1. 若开启 prefer_one_click 且画面中存在「一键种植」(plant_all.png)：
-   点击「一键种植」-> 如有种子选择面板则点击目标种子 (seed_target.png) -> 点击确认种植 (plant_confirm.png)；
-2. 否则扫描画面中的空地/可种植标识 (empty_plot.png)，逐块点击并选择目标种子种植。
+同时支持：
+1. 3D 星宝农场右下角主交互按钮（手持种子直种 action_seed_ready.png / 打开养殖列表 action_plant_list.png）
+2. 「一键种植」按钮（plant_all.png）
+3. 画面内空地标识逐块种植（empty_plot.png）
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from .base import BaseFarmTask
+from .patrol_farm import _action_button_roi
 
 if TYPE_CHECKING:
     from core.bot import FarmBot
@@ -32,8 +33,9 @@ class PlantTask(BaseFarmTask):
 
         actions = 0
         screen = bot.screenshot()
+        roi = _action_button_roi(screen)
 
-        # 1. 优先尝试“一键种植”
+        # 1. 优先尝试“一键种植”或 3D 主交互种植按钮
         if prefer_one_click:
             one_click = bot.vision.find_one(screen, "plant_all")
             if one_click is not None:
@@ -41,6 +43,23 @@ class PlantTask(BaseFarmTask):
                 bot.tap_match(one_click)
                 actions += 1
                 actions += self._select_seed_and_confirm(bot, seed_tpl)
+                return actions
+
+            seed_ready = bot.vision.find_one(screen, "action_seed_ready", roi=roi)
+            if seed_ready is not None:
+                logger.info("手持种子就绪，点击主按钮直接种植。")
+                bot.tap_match(seed_ready)
+                return 1
+
+            plant_list = bot.vision.find_one(screen, "action_plant_list", roi=roi)
+            if plant_list is not None:
+                logger.info("识别到【空地种植入口】，打开养殖列表选择种子。")
+                bot.tap_match(plant_list)
+                actions += 1
+                actions += self._select_seed_and_confirm(bot, seed_tpl)
+                bot.tap_point(plant_list.x, plant_list.y, label="主按钮种植")
+                bot.sleep()
+                actions += 1
                 return actions
 
         # 2. 逐块识别空地并点击种植
@@ -58,7 +77,6 @@ class PlantTask(BaseFarmTask):
         return actions
 
     def _select_seed_and_confirm(self, bot: "FarmBot", seed_tpl: str) -> int:
-        """在弹出的种子栏中选择目标种子并确认种植（若模板存在）。"""
         step_actions = 0
         screen = bot.screenshot()
 
@@ -72,7 +90,7 @@ class PlantTask(BaseFarmTask):
 
         confirm = bot.vision.find_one(screen, "plant_confirm")
         if confirm is not None:
-            logger.info("点击确认种植按钮。")
+            logger.info("点击确认/选择种植按钮。")
             bot.tap_match(confirm)
             step_actions += 1
 

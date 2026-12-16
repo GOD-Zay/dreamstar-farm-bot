@@ -1,6 +1,6 @@
 """星宝农场自动化主控制器。
 
-负责连接驱动、提供带人类随机抖动的点击/等待辅助方法、调度已注册的农场任务，
+负责连接驱动、提供带人类随机抖动的点击/移动/按键辅助方法、调度已注册的农场任务，
 并支持单次执行与定时循环巡检。
 """
 
@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 
 from core.tasks import TASK_REGISTRY, BaseFarmTask
-from core.vision import MatchResult, VisionEngine
+from core.vision import ROI, MatchResult, VisionEngine
 from drivers.base import DeviceDriver
 
 logger = logging.getLogger(__name__)
@@ -33,20 +33,24 @@ class FarmBot:
         self.vision = vision
         self.config = config
         self.dry_run = bool(config.get("dry_run", False))
-        self.action_delay_sec = float(config.get("action_delay_sec", 0.6))
-        self.jitter_sec = float(config.get("jitter_sec", 0.25))
+        self.action_delay_sec = float(config.get("action_delay_sec", 0.5))
+        self.jitter_sec = float(config.get("jitter_sec", 0.2))
         self.tap_jitter_px = int(config.get("tap_jitter_px", 4))
         self.tasks: List[BaseFarmTask] = self._build_tasks()
 
     def _build_tasks(self) -> List[BaseFarmTask]:
-        enabled = self.config.get("enabled_tasks", ["harvest", "plant", "water"])
+        enabled = self.config.get("enabled_tasks", ["patrol_farm"])
         tasks_cfg = self.config.get("tasks", {}) or {}
         instances: List[BaseFarmTask] = []
 
         for name in enabled:
             task_cls = TASK_REGISTRY.get(name)
             if task_cls is None:
-                logger.warning("未知的任务名称 '%s'，已跳过（可用任务: %s）。", name, list(TASK_REGISTRY.keys()))
+                logger.warning(
+                    "未知的任务名称 '%s'，已跳过（可用任务: %s）。",
+                    name,
+                    list(TASK_REGISTRY.keys()),
+                )
                 continue
             instances.append(task_cls(tasks_cfg.get(name, {}) or {}))
         return instances
@@ -77,16 +81,37 @@ class FarmBot:
         if wait_after:
             self.sleep()
 
+    def move(self, direction: str, duration_sec: float = 0.45, wait_after: bool = True) -> None:
+        """控制角色朝指定方向移动（up | down | left | right）。"""
+        if self.dry_run:
+            logger.info("[模拟运行 DRY-RUN] 计划移动 %s (%.2fs)", direction, duration_sec)
+            return
+        logger.info("角色移动 -> %s (%.2fs)", direction, duration_sec)
+        self.driver.move(direction, duration_sec=duration_sec)
+        if wait_after:
+            self.sleep(0.25)
+
+    def press_key(self, key: str, hold_sec: float = 0.08, wait_after: bool = True) -> None:
+        """发送键盘按键。"""
+        if self.dry_run:
+            logger.info("[模拟运行 DRY-RUN] 计划按键 %s", key)
+            return
+        logger.info("发送按键 -> %s", key)
+        self.driver.press_key(key, hold_sec=hold_sec)
+        if wait_after:
+            self.sleep(0.35)
+
     def find_and_tap(
         self,
         template_name: str,
         screenshot: Optional[np.ndarray] = None,
         threshold: Optional[float] = None,
+        roi: Optional[ROI] = None,
         wait_after: bool = True,
     ) -> Optional[MatchResult]:
         """截屏（或复用已有截图）查找模板并点击，命中则返回 MatchResult。"""
         img = screenshot if screenshot is not None else self.screenshot()
-        match = self.vision.find_one(img, template_name, threshold=threshold)
+        match = self.vision.find_one(img, template_name, threshold=threshold, roi=roi)
         if match is None:
             return None
         self.tap_match(match, wait_after=wait_after)

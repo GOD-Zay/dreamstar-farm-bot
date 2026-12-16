@@ -1,13 +1,14 @@
 """Windows PC 端 / 网页云游戏驱动。
 
-使用 mss 进行高速截图，支持通过窗口标题定位游戏窗口（相对坐标自动映射到屏幕坐标），
-并使用 pyautogui 执行点击和拖拽滑动。
+使用 mss 进行高速截图，支持通过窗口标题精确匹配定位游戏窗口（优先精确匹配，
+避免误抓标题含同名关键字的浏览器/编辑器窗口），并使用 pyautogui 执行点击、拖拽与 WASD 移动。
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Dict, Optional, Tuple
+import time
+from typing import Dict, Tuple
 
 import cv2
 import numpy as np
@@ -15,6 +16,17 @@ import numpy as np
 from .base import DeviceDriver
 
 logger = logging.getLogger(__name__)
+
+DIRECTION_KEY_MAP = {
+    "up": "w",
+    "down": "s",
+    "left": "a",
+    "right": "d",
+    "w": "w",
+    "s": "s",
+    "a": "a",
+    "d": "d",
+}
 
 
 class WindowsPCDriver(DeviceDriver):
@@ -59,19 +71,44 @@ class WindowsPCDriver(DeviceDriver):
             region["height"],
         )
 
+    def _find_target_window(self):
+        if not self._pygetwindow or not self.window_title:
+            return None
+
+        all_windows = self._pygetwindow.getAllWindows()
+        valid = [
+            w
+            for w in all_windows
+            if w.title
+            and w.width > 200
+            and w.height > 200
+            and not getattr(w, "isMinimized", False)
+        ]
+
+        # 1. 优先精确匹配窗口标题（避免误抓标题中包含“元梦之星”的浏览器或编辑器）
+        for win in valid:
+            if win.title.strip() == self.window_title:
+                return win
+
+        # 2. 回退到子串匹配
+        for win in valid:
+            if self.window_title in win.title:
+                return win
+        return None
+
     def _get_capture_region(self) -> Dict[str, int]:
-        if self._pygetwindow and self.window_title:
-            windows = self._pygetwindow.getWindowsWithTitle(self.window_title)
-            for win in windows:
-                if win.width > 100 and win.height > 100 and not getattr(win, "isMinimized", False):
-                    return {
-                        "left": int(win.left),
-                        "top": int(win.top),
-                        "width": int(win.width),
-                        "height": int(win.height),
-                    }
+        win = self._find_target_window()
+        if win is not None:
+            return {
+                "left": int(win.left),
+                "top": int(win.top),
+                "width": int(win.width),
+                "height": int(win.height),
+            }
+
+        if self.window_title:
             logger.warning(
-                "未找到标题包含 '%s' 的可见窗口，回退到显示器 #%d 全屏。",
+                "未找到标题匹配 '%s' 的可见窗口，回退到显示器 #%d 全屏。",
                 self.window_title,
                 self.monitor_index,
             )
@@ -118,6 +155,25 @@ class WindowsPCDriver(DeviceDriver):
         sx2, sy2 = self._to_screen_point(x2, y2)
         self._pyautogui.moveTo(sx1, sy1)
         self._pyautogui.dragTo(sx2, sy2, duration=max(duration_ms / 1000.0, 0.1), button="left")
+
+    def press_key(self, key: str, hold_sec: float = 0.08) -> None:
+        if self._pyautogui is None:
+            self.connect()
+        assert self._pyautogui is not None
+
+        k = key.lower().strip()
+        self._pyautogui.keyDown(k)
+        try:
+            time.sleep(max(0.02, hold_sec))
+        finally:
+            self._pyautogui.keyUp(k)
+
+    def move(self, direction: str, duration_sec: float = 0.45) -> None:
+        key = DIRECTION_KEY_MAP.get(direction.lower().strip())
+        if not key:
+            logger.warning("未知的移动方向: %s", direction)
+            return
+        self.press_key(key, hold_sec=max(0.05, duration_sec))
 
     def close(self) -> None:
         if self._mss is not None:
