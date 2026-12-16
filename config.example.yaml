@@ -1,0 +1,97 @@
+# 元梦之星 · 星宝农场自动化配置模板
+# 请复制为 config.yaml 后按你的设备环境修改
+
+# 运行平台: pc | emulator | android | ios
+platform: emulator
+
+# 是否启用模拟运行（只截屏识别并输出标注图到 debug/，不真正点击）
+dry_run: false
+
+# 每次操作之间的基础等待与随机抖动（秒），模拟人工节奏
+action_delay_sec: 0.6
+jitter_sec: 0.25
+# 点击坐标的随机偏移像素（±N px）
+tap_jitter_px: 4
+
+# 图像识别默认配置
+vision:
+  # 模板匹配置信度阈值 (0.0 ~ 1.0)，建议 0.78 ~ 0.88
+  threshold: 0.82
+  # 是否使用灰度匹配（速度快且对轻微亮度变化更鲁棒）
+  grayscale: false
+  # 多点匹配时，两个命中点之间的最小去重距离（像素）
+  min_distance_px: 30
+  # 模板根目录（会自动查找 <template_dir>/<platform>/ 下的图片）
+  template_dir: templates
+  # 调试输出目录（dry_run 或开启 save_debug 时保存标注图）
+  debug_dir: debug
+  save_debug: false
+
+# 循环巡检配置（使用 --loop 启动时生效）
+loop:
+  interval_sec: 120
+  # 最大循环次数，0 表示无限循环直到手动按 Ctrl+C 停止
+  max_rounds: 0
+
+# 启用的任务顺序（第一阶段基础三项，后续扩展养殖等可直接在此追加）
+enabled_tasks:
+  - harvest
+  - plant
+  - water
+
+# 各任务参数
+tasks:
+  harvest:
+    # 是否优先点击“一键收获”按钮
+    prefer_one_click: true
+    # 逐块收获时单轮最多点击次数，避免死循环
+    max_clicks_per_round: 25
+    # 收获后是否尝试点击关闭/确认弹窗
+    dismiss_popup: true
+
+  plant:
+    # 是否优先点击“一键种植”按钮
+    prefer_one_click: true
+    # 逐块种植时单轮最多点击次数
+    max_clicks_per_round: 25
+    # 要种植的种子模板文件名（不含 .png），对应 templates/<platform>/seed_<name>.png
+    seed_template: seed_target
+
+  water:
+    # 是否优先点击“一键浇水”按钮
+    prefer_one_click: true
+    # 逐块浇水时单轮最多点击次数
+    max_clicks_per_round: 25
+
+# ==================== 四大平台驱动配置 ====================
+drivers:
+  # 1. Windows PC 端 / 网页云游戏
+  pc:
+    # 游戏窗口标题关键字（留空则截取主显示器全屏）
+    window_title: "元梦之星"
+    # 多显示器索引（仅在未匹配到窗口时使用，1 为主屏）
+    monitor_index: 1
+
+  # 2. Windows 安卓模拟器（MuMu / 雷电 / 蓝叠 / 夜神）
+  emulator:
+    # adb 可执行文件路径（如已加入 PATH 保持 "adb" 即可）
+    adb_path: "adb"
+    # 模拟器类型: auto | mumu | ldplayer | bluestacks | nox
+    emulator_type: "auto"
+    # 自定义连接地址（留空则按 emulator_type 自动探测常见端口）
+    serial: ""
+
+  # 3. 安卓真机（USB 调试 / 无线 ADB）
+  android:
+    adb_path: "adb"
+    # 设备序列号（留空则自动使用第一个已连接的安卓设备；如需填写请勿提交到公开仓库）
+    serial: ""
+
+  # 4. iPhone (iOS) - 基于 WebDriverAgent (WDA)
+  ios:
+    # WDA 本地转发地址（通常通过 tidevice wdaproxy 启动在 8100 端口）
+    wda_url: "http://127.0.0.1:8100"
+    # 请求超时时间（秒）
+    timeout_sec: 10
+    # 逻辑坐标与截图像素的缩放比（auto 表示自动根据 WDA window/size 与截图尺寸计算）
+    scale_mode: "auto"

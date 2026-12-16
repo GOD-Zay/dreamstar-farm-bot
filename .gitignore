@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# 本地配置与调试产物（防止个人设备信息或截图被提交）
+config.yaml
+debug/
+logs/
+*.log
+.env

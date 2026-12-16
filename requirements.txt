@@ -1,0 +1,13 @@
+# 依赖管理 - 元梦之星 · 星宝农场跨平台自动化脚本
+opencv-python>=4.9.0
+numpy>=1.26.0
+PyYAML>=6.0.1
+requests>=2.31.0
+
+# Windows PC 端截屏与控制依赖
+mss>=9.0.1
+pyautogui>=0.9.54
+pygetwindow>=0.0.9
+
+# 可选：iPhone (iOS) 通过 tidevice 启动 WDA 时可自行安装
+# tidevice>=0.12.10
