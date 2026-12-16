@@ -62,6 +62,17 @@ class WindowsPCDriver(DeviceDriver):
             self._pygetwindow = None
             logger.warning("未安装 pygetwindow，将使用显示器全屏区域截图。")
 
+        win = self._find_target_window()
+        if win is not None and hasattr(win, "_hWnd"):
+            try:
+                import ctypes
+
+                ctypes.windll.user32.ShowWindow(win._hWnd, 9)
+                ctypes.windll.user32.SetForegroundWindow(win._hWnd)
+                time.sleep(0.25)
+            except Exception:
+                pass
+
         region = self._get_capture_region()
         logger.info(
             "Windows PC 驱动已就绪，捕获区域: left=%d, top=%d, width=%d, height=%d",
@@ -144,7 +155,12 @@ class WindowsPCDriver(DeviceDriver):
         assert self._pyautogui is not None
 
         sx, sy = self._to_screen_point(x, y)
-        self._pyautogui.click(sx, sy)
+        # 先移动光标并停留数帧，确保 Unreal Engine Slate UI 更新 HoveredWidget 后再按下抬起
+        self._pyautogui.moveTo(sx, sy)
+        time.sleep(0.08)
+        self._pyautogui.mouseDown()
+        time.sleep(0.05)
+        self._pyautogui.mouseUp()
 
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
         if self._pyautogui is None:

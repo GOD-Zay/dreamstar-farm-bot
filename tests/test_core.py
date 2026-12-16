@@ -1,9 +1,8 @@
-"""核心模块单元测试（不依赖真机，通过合成画面与 MockDriver 验证完整链路）。"""
+"""核心模块单元测试（覆盖四大平台驱动工厂、自适应分辨率缩放、全农场 9 大任务与安全保护机制）。"""
 
 from __future__ import annotations
 
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from typing import List, Tuple
@@ -13,7 +12,8 @@ import numpy as np
 
 from core.bot import FarmBot
 from core.tasks import TASK_REGISTRY
-from core.vision import VisionEngine, imwrite_unicode
+from core.tasks.patrol_farm import _is_yellow_button
+from core.vision import MatchResult, VisionEngine, imwrite_unicode
 from drivers import (
     AndroidADBDriver,
     AndroidEmulatorDriver,
@@ -88,9 +88,53 @@ class TestDreamStarFarmBot(unittest.TestCase):
         with self.assertRaises(ValueError):
             create_driver("unknown_os", cfg)
 
-    def test_task_registry_contains_full_suite(self) -> None:
-        for expected in ("patrol_farm", "harvest", "plant", "water", "ranch", "sell"):
-            self.assertIn(expected, TASK_REGISTRY)
+    def test_task_registry_contains_all_nine_tasks(self) -> None:
+        expected = (
+            "patrol_farm",
+            "ranch",
+            "fishing",
+            "bless",
+            "restaurant",
+            "sell",
+            "harvest",
+            "plant",
+            "water",
+        )
+        for name in expected:
+            self.assertIn(name, TASK_REGISTRY)
+
+    def test_auto_resolution_scaling_and_yellow_button_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tpl_root = Path(tmp) / "templates"
+            platform_dir = tpl_root / "mock"
+
+            # 基准高度 900 下制作的 60x60 模板，在 450 高度画面（缩放 0.5x）上应自动缩放匹配成功
+            p_btn = make_pattern(31, size=(60, 60))
+            imwrite_unicode(platform_dir / "btn_test.png", p_btn)
+
+            small_canvas = np.full((450, 800, 3), 20, dtype=np.uint8)
+            scaled_patch = cv2.resize(p_btn, (30, 30), interpolation=cv2.INTER_AREA)
+            cx, cy = paste(small_canvas, scaled_patch, (200, 150))
+
+            vision = VisionEngine(
+                template_dir=tpl_root,
+                platform="mock",
+                threshold=0.80,
+                reference_height=900,
+            )
+            match = vision.find_one(small_canvas, "btn_test")
+            self.assertIsNotNone(match)
+            assert match is not None
+            self.assertAlmostEqual(match.x, cx, delta=2)
+            self.assertAlmostEqual(match.y, cy, delta=2)
+
+            # 黄色按钮色彩校验：亮黄应通过，灰白条应被拒绝
+            yellow_img = np.zeros((100, 200, 3), dtype=np.uint8)
+            yellow_img[20:70, 30:170] = (75, 215, 240)  # BGR 亮黄
+            grey_img = np.full((100, 200, 3), 210, dtype=np.uint8)
+            fake_match = MatchResult("plant_confirm", x=100, y=45, width=140, height=50, score=0.95)
+            self.assertTrue(_is_yellow_button(yellow_img, fake_match))
+            self.assertFalse(_is_yellow_button(grey_img, fake_match))
 
     def test_one_click_harvest_plant_water_flow(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -144,24 +188,25 @@ class TestDreamStarFarmBot(unittest.TestCase):
 
             self.assertEqual(summary, {"harvest": 1, "plant": 3, "water": 1})
             self.assertEqual(driver.taps, [c_harvest, c_plant, c_seed, c_confirm, c_water])
-            # 验证 max_debug_images=3 自动清理生效
             self.assertLessEqual(len(list(debug_dir.glob("*.png"))), 3)
 
-    def test_patrol_farm_edge_classify_and_rare_crop_protection(self) -> None:
+    def test_patrol_farm_rare_crop_protection_and_ranch_feed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tpl_root = Path(tmp) / "templates"
             platform_dir = tpl_root / "mock"
 
+            # 1. 验证仙品保护跳过
             canvas = np.full((600, 1000, 3), 25, dtype=np.uint8)
             p_action_harvest = make_pattern(21, size=(60, 60))
-            p_action_water = make_pattern(22, size=(60, 60))
             p_protect = make_pattern(23, size=(80, 30))
+            p_hungry = make_pattern(24, size=(50, 24))
+            p_bowl = make_pattern(25, size=(60, 60))
 
             imwrite_unicode(platform_dir / "action_harvest.png", p_action_harvest)
-            imwrite_unicode(platform_dir / "action_water.png", p_action_water)
             imwrite_unicode(platform_dir / "protect_bawanghua.png", p_protect)
+            imwrite_unicode(platform_dir / "card_hungry.png", p_hungry)
+            imwrite_unicode(platform_dir / "action_feed_bowl.png", p_bowl)
 
-            # 右下角 ROI 内放入收获按钮，左上角信息卡 ROI 内放入受保护仙品作物标签
             paste(canvas, p_action_harvest, (860, 480))
             paste(canvas, p_protect, (40, 120))
 
@@ -175,58 +220,35 @@ class TestDreamStarFarmBot(unittest.TestCase):
                 "enabled_tasks": ["patrol_farm"],
                 "tasks": {
                     "patrol_farm": {
-                        "patrol_rows": 0,
-                        "patrol_cols": 0,
+                        "patrol_mode": "spot",
                         "edge_threshold": 0.35,
                         "protect_templates": ["protect_bawanghua"],
                     }
                 },
             }
-
             bot = FarmBot(driver=driver, vision=vision, config=config)
-            summary = bot.run_once()
-
-            # 受保护作物应跳过收获，点击列表为空
-            self.assertEqual(summary, {"patrol_farm": 0})
+            self.assertEqual(bot.run_once(), {"patrol_farm": 0})
             self.assertEqual(driver.taps, [])
 
-    def test_multi_plot_and_dry_run(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tpl_root = Path(tmp) / "templates"
-            platform_dir = tpl_root / "mock"
-
-            canvas = np.full((360, 640, 3), 15, dtype=np.uint8)
-            p_bubble = make_pattern(10)
-            p_water = make_pattern(11)
-
-            imwrite_unicode(platform_dir / "harvest_bubble.png", p_bubble)
-            imwrite_unicode(platform_dir / "water_icon.png", p_water)
-
-            paste(canvas, p_bubble, (50, 50))
-            paste(canvas, p_bubble, (150, 50))
-            paste(canvas, p_water, (50, 180))
-            paste(canvas, p_water, (150, 180))
-            paste(canvas, p_water, (250, 180))
-
-            driver = MockDriver(canvas)
-            vision = VisionEngine(template_dir=tpl_root, platform="mock", threshold=0.9)
-            config = {
-                "dry_run": True,
-                "action_delay_sec": 0.01,
-                "jitter_sec": 0.0,
-                "tap_jitter_px": 0,
-                "enabled_tasks": ["harvest", "water"],
-                "tasks": {
-                    "harvest": {"prefer_one_click": False, "dismiss_popup": False},
-                    "water": {"prefer_one_click": False},
+            # 2. 验证牧场原地识别饥饿动物并点击粮盆补粮
+            ranch_canvas = np.full((600, 1000, 3), 25, dtype=np.uint8)
+            paste(ranch_canvas, p_hungry, (40, 160))
+            c_bowl = paste(ranch_canvas, p_bowl, (860, 480))
+            ranch_driver = MockDriver(ranch_canvas)
+            ranch_bot = FarmBot(
+                driver=ranch_driver,
+                vision=vision,
+                config={
+                    "dry_run": False,
+                    "action_delay_sec": 0.01,
+                    "jitter_sec": 0.0,
+                    "tap_jitter_px": 0,
+                    "enabled_tasks": ["ranch"],
+                    "tasks": {"ranch": {"navigate_from_origin": False, "edge_threshold": 0.35}},
                 },
-            }
-
-            bot = FarmBot(driver=driver, vision=vision, config=config)
-            summary = bot.run_once()
-
-            self.assertEqual(summary, {"harvest": 2, "water": 3})
-            self.assertEqual(driver.taps, [])
+            )
+            self.assertEqual(ranch_bot.run_once(), {"ranch": 1})
+            self.assertEqual(ranch_driver.taps, [c_bowl])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# 元梦之星 · 星宝农场自动化配置模板
+# 元梦之星 · 星宝农场全能自动化配置模板
 # 请复制为 config.yaml 后按你的设备环境修改
 
 # 运行平台: pc | emulator | android | ios
@@ -8,59 +8,89 @@ platform: pc
 dry_run: false
 
 # 每次操作之间的基础等待与随机抖动（秒），模拟人工节奏
-action_delay_sec: 0.55
-jitter_sec: 0.2
+action_delay_sec: 0.45
+jitter_sec: 0.15
 # 点击坐标的随机偏移像素（±N px）
-tap_jitter_px: 4
+tap_jitter_px: 3
 
 # 图像识别默认配置
 vision:
-  # 模板匹配置信度阈值 (0.0 ~ 1.0)，建议 0.76 ~ 0.86
   threshold: 0.80
-  # 是否使用灰度匹配（速度快且对轻微亮度变化更鲁棒）
   grayscale: false
-  # 多点匹配时，两个命中点之间的最小去重距离（像素）
   min_distance_px: 30
-  # 模板根目录（会自动查找 <template_dir>/<platform>/ 下的图片）
   template_dir: templates
-  # 调试输出目录（dry_run 或开启 save_debug 时保存标注图）
   debug_dir: debug
   save_debug: false
-  # 调试图最大保留张数，超出自动清理旧图，避免占满硬盘
+  # 调试图最大保留张数，超出自动清理旧图，保护硬盘空间
   max_debug_images: 10
+  # 模板采集基准窗口高度（PC 端内置模板基于 1616x939 采集，窗口缩放时自动按比例适配）
+  reference_height: 939
 
 # 循环巡检配置（使用 --loop 启动时生效）
 loop:
-  interval_sec: 120
-  # 最大循环次数，0 表示无限循环直到手动按 Ctrl+C 停止
+  interval_sec: 180
   max_rounds: 0
 
-# 启用的任务顺序
-# 可选任务: patrol_farm | harvest | plant | water | ranch | sell
+# 默认启用的全农场任务流水线
+# 可选任务: patrol_farm | ranch | fishing | bless | restaurant | sell | harvest | plant | water
 enabled_tasks:
   - patrol_farm
+  - ranch
+  - fishing
+  - bless
 
-# 各任务参数
+# 各任务精细参数
 tasks:
-  # 3D 星宝农场智能巡田一条龙（推荐：收菜 -> 种菜 -> 浇水闭环）
+  # 1. 全农田智能巡田（收菜 -> 确认空地 -> 种菜 -> 确认干涸 -> 浇水闭环）
   patrol_farm:
+    # 巡田模式: calibrated_sweep(基于R复位全田双向切片) | snake(简单蛇形) | spot(仅原地)
+    patrol_mode: calibrated_sweep
     do_harvest: true
     do_plant: true
     do_water: true
-    # 目标种子模板名（例如 seed_huoyunxin / seed_target）
     seed_template: seed_huoyunxin
-    # 珍稀/仙品作物保护列表（识别到左上角作物卡片匹配时自动跳过不误收）
     protect_templates:
       - protect_bawanghua
-    edge_threshold: 0.30
-    # 蛇形巡田网格（rows=0 或 cols=0 表示仅处理当前脚下地块不移动）
-    patrol_rows: 2
-    patrol_cols: 4
-    step_duration_sec: 0.55
-    row_step_duration_sec: 0.65
-    start_direction: right
-    row_direction: up
+    edge_threshold: 0.42
+    w_slices: [1.95, 2.45, 2.95, 3.45, 3.95, 4.45, 4.95, 5.45, 5.95, 6.40]
+    a_steps: 15
+    a_step_sec: 0.36
 
+  # 2. 牧场全区域 15 格动物自动收获与饥饿补粮
+  ranch:
+    navigate_from_origin: true
+    do_harvest: true
+    do_feed: true
+    edge_threshold: 0.42
+    w_slices: [1.75, 2.45, 3.15, 3.85, 4.55, 5.25, 5.80]
+    d_steps: 7
+    d_step_sec: 0.42
+
+  # 3. 110米鱼塘全自动钓鱼（自动抛竿 + 金黄咬钩高频检测秒收）
+  fishing:
+    navigate_from_origin: true
+    max_catches: 35
+    bite_timeout_sec: 8.5
+    post_catch_cooldown_sec: 5.4
+    edge_threshold: 0.42
+
+  # 4. 神像每日自动祈福
+  bless:
+    navigate_from_origin: true
+    # 可选精灵: water(水精灵·伊芙) | merchant(精灵商人·星巴达) | cloud(云精灵·伦克)
+    preferred_spirit: water
+
+  # 5. 星宝餐厅巡检
+  restaurant:
+    navigate_from_origin: true
+
+  # 6. 仓库自动批量售卖（默认未放入自动流水线，防止误卖餐厅所需未锁定食材，可按需开启）
+  sell:
+    categories:
+      - crops
+    confirm_sell: true
+
+  # 独立单步任务参数
   harvest:
     prefer_one_click: true
     max_clicks_per_round: 25
@@ -75,42 +105,21 @@ tasks:
     prefer_one_click: true
     max_clicks_per_round: 25
 
-  # 牧场养殖巡检（收获动物产物 + 投喂饲料）
-  ranch:
-    do_harvest: true
-    do_feed: true
-    patrol_steps: 4
-    step_duration_sec: 0.6
-    edge_threshold: 0.30
-
-  # 仓库自动批量售卖（开启后在 enabled_tasks 中加入 sell）
-  sell:
-    # 可选: crops(作物) | animals(动物) | aquatic(水产) | process(加工)
-    categories:
-      - crops
-    confirm_sell: true
-
 # ==================== 四大平台驱动配置 ====================
 drivers:
-  # 1. Windows PC 端 / 网页云游戏
   pc:
-    # 游戏窗口标题（优先精确匹配，避免误抓同名编辑器/浏览器窗口）
     window_title: "元梦之星"
-    # 多显示器索引（仅在未匹配到窗口时使用，1 为主屏）
     monitor_index: 1
 
-  # 2. Windows 安卓模拟器（MuMu / 雷电 / 蓝叠 / 夜神）
   emulator:
     adb_path: "adb"
     emulator_type: "auto"
     serial: ""
 
-  # 3. 安卓真机（USB 调试 / 无线 ADB）
   android:
     adb_path: "adb"
     serial: ""
 
-  # 4. iPhone (iOS) - 基于 WebDriverAgent (WDA)
   ios:
     wda_url: "http://127.0.0.1:8100"
     timeout_sec: 10

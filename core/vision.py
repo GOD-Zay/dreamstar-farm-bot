@@ -2,9 +2,10 @@
 
 特性：
 - 兼容 Windows 中文路径的图片读取与保存（避免 cv2.imread/imwrite 中文乱码失败）
-- 支持单点最佳匹配（find_one）与多点去重匹配（find_all），均支持局部 ROI 加速与防误判
-- 支持按平台子目录（templates/<platform>/）加载模板并缓存
-- 支持保存带识别框与置信度的调试图到 debug/，并自动按 max_debug_images 上限清理旧图，防止占满硬盘
+- 支持单点最佳匹配（find_one）、多点去重匹配（find_all）与多候选竞争分类（classify_best）
+- 支持 Canny 边缘特征匹配（edge=True），免疫 3D 动态背景对半透明 UI 按钮的颜色干扰
+- 支持自适应分辨率缩放（reference_height=939），游戏窗口缩放后自动按比例缩放模板
+- 支持保存调试标注图到 debug/，并自动按 max_debug_images 上限清理旧图，防止占满硬盘
 """
 
 from __future__ import annotations
@@ -76,12 +77,13 @@ class VisionEngine:
         self,
         template_dir: str | Path,
         platform: str,
-        threshold: float = 0.82,
+        threshold: float = 0.80,
         grayscale: bool = False,
         min_distance_px: int = 30,
         debug_dir: str | Path = "debug",
         save_debug: bool = False,
         max_debug_images: int = 10,
+        reference_height: int = 0,
     ) -> None:
         self.template_root = Path(template_dir)
         self.platform = platform
@@ -92,10 +94,13 @@ class VisionEngine:
         self.debug_dir = Path(debug_dir)
         self.save_debug = save_debug
         self.max_debug_images = max(1, int(max_debug_images))
+        self.reference_height = int(reference_height)
         self._cache: Dict[str, Optional[np.ndarray]] = {}
+        self._scaled_cache: Dict[Tuple[str, int], np.ndarray] = {}
 
     def clear_cache(self) -> None:
         self._cache.clear()
+        self._scaled_cache.clear()
 
     def _resolve_template_path(self, name: str) -> Path:
         filename = name if name.lower().endswith(".png") else f"{name}.png"
@@ -104,19 +109,34 @@ class VisionEngine:
             return platform_path
         return self.template_root / filename
 
-    def load_template(self, name: str) -> Optional[np.ndarray]:
-        if name in self._cache:
-            return self._cache[name]
+    def load_template(self, name: str, screen_height: int = 0) -> Optional[np.ndarray]:
+        if name not in self._cache:
+            path = self._resolve_template_path(name)
+            img = imread_unicode(path)
+            if img is None:
+                logger.debug("未找到模板图片: %s (已检查 %s)", name, path)
+            self._cache[name] = img
 
-        path = self._resolve_template_path(name)
-        img = imread_unicode(path)
-        if img is None:
-            logger.debug("未找到模板图片: %s (已检查 %s)", name, path)
-            self._cache[name] = None
+        base_tpl = self._cache[name]
+        if base_tpl is None:
             return None
 
-        self._cache[name] = img
-        return img
+        if (
+            self.reference_height > 0
+            and screen_height > 0
+            and abs(screen_height - self.reference_height) > 15
+        ):
+            key = (name, screen_height)
+            if key not in self._scaled_cache:
+                scale = screen_height / float(self.reference_height)
+                nh = max(8, int(round(base_tpl.shape[0] * scale)))
+                nw = max(8, int(round(base_tpl.shape[1] * scale)))
+                self._scaled_cache[key] = cv2.resize(
+                    base_tpl, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+                )
+            return self._scaled_cache[key]
+
+        return base_tpl
 
     def _prepare(self, img: np.ndarray, edge: bool = False) -> np.ndarray:
         if edge:
@@ -145,11 +165,9 @@ class VisionEngine:
         roi: Optional[ROI] = None,
         edge: bool = False,
     ) -> Optional[MatchResult]:
-        """在截图（或指定 ROI 区域）中查找指定模板的最佳匹配。
-
-        edge=True 时使用 Canny 边缘特征匹配，适合半透明 UI 图标叠加在动态 3D 背景上的场景。
-        """
-        tpl = self.load_template(template_name)
+        """在截图（或指定 ROI 区域）中查找指定模板的最佳匹配。"""
+        full_h = screenshot.shape[0]
+        tpl = self.load_template(template_name, screen_height=full_h)
         if tpl is None:
             return None
 
@@ -186,11 +204,11 @@ class VisionEngine:
         self,
         screenshot: np.ndarray,
         template_names: List[str],
-        threshold: float = 0.32,
+        threshold: float = 0.35,
         roi: Optional[ROI] = None,
         edge: bool = True,
     ) -> Optional[MatchResult]:
-        """在多个候选模板中找出得分最高且超过阈值的唯一最佳状态（适用于半透明情境交互按钮分类）。"""
+        """在多个候选模板中找出得分最高且超过阈值的唯一最佳状态。"""
         best: Optional[MatchResult] = None
         for name in template_names:
             m = self.find_one(screenshot, name, threshold=threshold, roi=roi, edge=edge)
@@ -205,16 +223,18 @@ class VisionEngine:
         threshold: Optional[float] = None,
         max_count: int = 30,
         roi: Optional[ROI] = None,
+        edge: bool = False,
     ) -> List[MatchResult]:
         """在截图（或指定 ROI 区域）中查找指定模板的所有非重叠匹配。"""
-        tpl = self.load_template(template_name)
+        full_h = screenshot.shape[0]
+        tpl = self.load_template(template_name, screen_height=full_h)
         if tpl is None:
             return []
 
         th = self.threshold if threshold is None else threshold
         sub_img, off_x, off_y = self._crop_roi(screenshot, roi)
-        src = self._prepare(sub_img)
-        needle = self._prepare(tpl)
+        src = self._prepare(sub_img, edge=edge)
+        needle = self._prepare(tpl, edge=edge)
 
         sh, sw = src.shape[:2]
         nh, nw = needle.shape[:2]

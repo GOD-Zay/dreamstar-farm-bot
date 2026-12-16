@@ -1,7 +1,7 @@
 """星宝农场自动化主控制器。
 
-负责连接驱动、提供带人类随机抖动的点击/移动/按键辅助方法、调度已注册的农场任务，
-并支持单次执行与定时循环巡检。
+负责连接驱动、提供带人类随机抖动的点击/移动/按键/原点复位辅助方法、
+调度已注册的全农场任务，并支持单次执行与定时循环巡检。
 """
 
 from __future__ import annotations
@@ -33,13 +33,13 @@ class FarmBot:
         self.vision = vision
         self.config = config
         self.dry_run = bool(config.get("dry_run", False))
-        self.action_delay_sec = float(config.get("action_delay_sec", 0.5))
-        self.jitter_sec = float(config.get("jitter_sec", 0.2))
-        self.tap_jitter_px = int(config.get("tap_jitter_px", 4))
+        self.action_delay_sec = float(config.get("action_delay_sec", 0.45))
+        self.jitter_sec = float(config.get("jitter_sec", 0.15))
+        self.tap_jitter_px = int(config.get("tap_jitter_px", 3))
         self.tasks: List[BaseFarmTask] = self._build_tasks()
 
     def _build_tasks(self) -> List[BaseFarmTask]:
-        enabled = self.config.get("enabled_tasks", ["patrol_farm"])
+        enabled = self.config.get("enabled_tasks", ["patrol_farm", "ranch", "fishing", "bless"])
         tasks_cfg = self.config.get("tasks", {}) or {}
         instances: List[BaseFarmTask] = []
 
@@ -58,10 +58,10 @@ class FarmBot:
     def screenshot(self) -> np.ndarray:
         return self.driver.screenshot()
 
-    def sleep(self, base_sec: Optional[float] = None) -> None:
+    def sleep(self, base_sec: Optional[float] = None, jitter: bool = True) -> None:
         base = self.action_delay_sec if base_sec is None else base_sec
-        delay = max(0.05, base + random.uniform(0.0, self.jitter_sec))
-        time.sleep(delay)
+        extra = random.uniform(0.0, self.jitter_sec) if jitter else 0.0
+        time.sleep(max(0.02, base + extra))
 
     def tap_point(self, x: int, y: int, label: str = "") -> None:
         """执行带微小随机偏移的点击；dry_run 模式下仅记录日志不真正点击。"""
@@ -82,14 +82,16 @@ class FarmBot:
             self.sleep()
 
     def move(self, direction: str, duration_sec: float = 0.45, wait_after: bool = True) -> None:
-        """控制角色朝指定方向移动（up | down | left | right）。"""
+        """控制角色朝指定方向移动（up | down | left | right 或 w | s | a | d）。"""
+        if duration_sec <= 0:
+            return
         if self.dry_run:
             logger.info("[模拟运行 DRY-RUN] 计划移动 %s (%.2fs)", direction, duration_sec)
             return
-        logger.info("角色移动 -> %s (%.2fs)", direction, duration_sec)
+        logger.debug("角色移动 -> %s (%.2fs)", direction, duration_sec)
         self.driver.move(direction, duration_sec=duration_sec)
         if wait_after:
-            self.sleep(0.25)
+            time.sleep(0.18)
 
     def press_key(self, key: str, hold_sec: float = 0.08, wait_after: bool = True) -> None:
         """发送键盘按键。"""
@@ -99,7 +101,67 @@ class FarmBot:
         logger.info("发送按键 -> %s", key)
         self.driver.press_key(key, hold_sec=hold_sec)
         if wait_after:
-            self.sleep(0.35)
+            time.sleep(0.35)
+
+    def close_modals(self, max_attempts: int = 3) -> int:
+        """检查画面中是否存在子界面返回按钮 (btn_back_esc) 或弹窗关闭按钮 (popup_close)，若有则自动关闭。"""
+        closed = 0
+        for _ in range(max_attempts):
+            screen = self.screenshot()
+            h, w = screen.shape[:2]
+            top_left_roi: ROI = (0, 0, int(w * 0.14), int(h * 0.16))
+            back = self.vision.find_one(screen, "btn_back_esc", threshold=0.72, roi=top_left_roi)
+            if back is not None:
+                logger.info("检测到子界面打开，点击返回按钮回农场主界面。")
+                self.tap_match(back, wait_after=False)
+                closed += 1
+                time.sleep(0.5)
+                continue
+
+            popup_x = self.vision.find_one(screen, "popup_close", threshold=0.78)
+            if popup_x is not None:
+                logger.info("检测到弹窗，点击右上角关闭按钮 (popup_close)。")
+                self.tap_match(popup_x, wait_after=False)
+                closed += 1
+                time.sleep(0.5)
+                continue
+            break
+        return closed
+
+    def cancel_held_item(self) -> bool:
+        """若右下角手持种子/饲料/鱼饵存在蓝色取消按钮 (cancel_hold)，点击取消手持。"""
+        screen = self.screenshot()
+        h, w = screen.shape[:2]
+        roi: ROI = (int(w * 0.85), int(h * 0.65), w, int(h * 0.88))
+        cancel = self.vision.find_one(screen, "cancel_hold", threshold=0.75, roi=roi)
+        if cancel is not None:
+            logger.info("取消当前手持物品。")
+            self.tap_match(cancel, wait_after=False)
+            time.sleep(0.3)
+            return True
+        return False
+
+    def reset_to_origin(self, cancel_hold: bool = False) -> None:
+        """将角色 100% 确定性复位到中心木桥原点（消除一切 3D 走位累积误差）。
+
+        - PC 端发送 R 键复位；
+        - 移动端/模拟器点击画面右下角复位按钮 (0.968*W, 0.932*H)。
+        """
+        if self.dry_run:
+            logger.info("[模拟运行 DRY-RUN] 计划复位至中心桥原点 (R)")
+            return
+
+        self.close_modals()
+        if cancel_hold:
+            self.cancel_held_item()
+
+        if self.driver.platform_name == "pc":
+            self.driver.press_key("r", hold_sec=0.10)
+        else:
+            screen = self.screenshot()
+            h, w = screen.shape[:2]
+            self.driver.tap(int(w * 0.968), int(h * 0.932))
+        time.sleep(0.90)
 
     def find_and_tap(
         self,
@@ -120,7 +182,7 @@ class FarmBot:
     def run_once(self) -> Dict[str, int]:
         """按顺序执行一轮所有已启用的农场任务，返回各任务触发的操作计数。"""
         summary: Dict[str, int] = {}
-        logger.info("========== 开始新一轮农场巡检（平台: %s）==========", self.driver.platform_name)
+        logger.info("========== 开始新一轮农场全自动巡检（平台: %s）==========", self.driver.platform_name)
         for task in self.tasks:
             logger.info("--- 执行任务: %s (%s) ---", task.display_name, task.name)
             try:

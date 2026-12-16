@@ -120,6 +120,7 @@ def main() -> int:
     driver = create_driver(platform, config.get("drivers", {}) or {})
     try:
         driver.connect()
+        ref_h = int(vision_cfg.get("reference_height", 939 if platform == "pc" else 0))
         vision = VisionEngine(
             template_dir=template_dir,
             platform=platform,
@@ -129,6 +130,7 @@ def main() -> int:
             debug_dir=vision_cfg.get("debug_dir", "debug"),
             save_debug=save_debug,
             max_debug_images=int(vision_cfg.get("max_debug_images", 10)),
+            reference_height=ref_h,
         )
         bot = FarmBot(driver=driver, vision=vision, config=config)
         if args.loop:
