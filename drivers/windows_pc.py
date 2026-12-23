@@ -74,6 +74,13 @@ class WindowsPCDriver(DeviceDriver):
                 pass
 
         region = self._get_capture_region()
+        if win is not None:
+            try:
+                # 轻点游戏画面顶部中央纯天空安全像素 (0.35*W, 0.04*H)，确保 Unreal Engine 立即获得键盘输入焦点
+                self.tap(int(region["width"] * 0.35), int(region["height"] * 0.04))
+                time.sleep(0.15)
+            except Exception:
+                pass
         logger.info(
             "Windows PC 驱动已就绪，捕获区域: left=%d, top=%d, width=%d, height=%d",
             region["left"],

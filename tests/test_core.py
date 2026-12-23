@@ -1,4 +1,4 @@
-"""核心模块单元测试（覆盖四大平台驱动工厂、自适应分辨率缩放、全农场 9 大任务与安全保护机制）。"""
+"""核心模块单元测试（覆盖四大平台驱动工厂、自适应分辨率缩放、全农场 16 大任务、室内/户外识别、弹射器与安全保护机制）。"""
 
 from __future__ import annotations
 
@@ -88,13 +88,20 @@ class TestDreamStarFarmBot(unittest.TestCase):
         with self.assertRaises(ValueError):
             create_driver("unknown_os", cfg)
 
-    def test_task_registry_contains_all_nine_tasks(self) -> None:
+    def test_task_registry_contains_all_sixteen_tasks(self) -> None:
         expected = (
+            "npc",
+            "pet",
+            "aquarium",
+            "ranch_gift",
+            "cabin",
+            "restaurant",
+            "cart",
             "patrol_farm",
             "ranch",
             "fishing",
             "bless",
-            "restaurant",
+            "hotspring",
             "sell",
             "harvest",
             "plant",
@@ -102,13 +109,13 @@ class TestDreamStarFarmBot(unittest.TestCase):
         )
         for name in expected:
             self.assertIn(name, TASK_REGISTRY)
+        self.assertEqual(len(TASK_REGISTRY), 16)
 
     def test_auto_resolution_scaling_and_yellow_button_guard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tpl_root = Path(tmp) / "templates"
             platform_dir = tpl_root / "mock"
 
-            # 基准高度 900 下制作的 60x60 模板，在 450 高度画面（缩放 0.5x）上应自动缩放匹配成功
             p_btn = make_pattern(31, size=(60, 60))
             imwrite_unicode(platform_dir / "btn_test.png", p_btn)
 
@@ -128,9 +135,8 @@ class TestDreamStarFarmBot(unittest.TestCase):
             self.assertAlmostEqual(match.x, cx, delta=2)
             self.assertAlmostEqual(match.y, cy, delta=2)
 
-            # 黄色按钮色彩校验：亮黄应通过，灰白条应被拒绝
             yellow_img = np.zeros((100, 200, 3), dtype=np.uint8)
-            yellow_img[20:70, 30:170] = (75, 215, 240)  # BGR 亮黄
+            yellow_img[20:70, 30:170] = (75, 215, 240)
             grey_img = np.full((100, 200, 3), 210, dtype=np.uint8)
             fake_match = MatchResult("plant_confirm", x=100, y=45, width=140, height=50, score=0.95)
             self.assertTrue(_is_yellow_button(yellow_img, fake_match))
@@ -195,7 +201,6 @@ class TestDreamStarFarmBot(unittest.TestCase):
             tpl_root = Path(tmp) / "templates"
             platform_dir = tpl_root / "mock"
 
-            # 1. 验证仙品保护跳过
             canvas = np.full((600, 1000, 3), 25, dtype=np.uint8)
             p_action_harvest = make_pattern(21, size=(60, 60))
             p_protect = make_pattern(23, size=(80, 30))
@@ -230,7 +235,6 @@ class TestDreamStarFarmBot(unittest.TestCase):
             self.assertEqual(bot.run_once(), {"patrol_farm": 0})
             self.assertEqual(driver.taps, [])
 
-            # 2. 验证牧场原地识别饥饿动物并点击粮盆补粮
             ranch_canvas = np.full((600, 1000, 3), 25, dtype=np.uint8)
             paste(ranch_canvas, p_hungry, (40, 160))
             c_bowl = paste(ranch_canvas, p_bowl, (860, 480))
@@ -249,6 +253,112 @@ class TestDreamStarFarmBot(unittest.TestCase):
             )
             self.assertEqual(ranch_bot.run_once(), {"ranch": 1})
             self.assertEqual(ranch_driver.taps, [c_bowl])
+
+    def test_new_deep_farm_tasks_dry_run_and_spot_detection(self) -> None:
+        """验证新增 8 大深度玩法任务（NPC/宠物/水族箱/码头宝箱/小屋6加工器/餐厅室内/小推车/温泉喝茶）及室内识别逻辑。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tpl_root = Path(tmp) / "templates"
+            platform_dir = tpl_root / "mock"
+
+            canvas = np.full((939, 1616, 3), 30, dtype=np.uint8)
+            p_reno = make_pattern(41, size=(56, 62))
+            p_aqua_e = make_pattern(42, size=(70, 70))
+            p_bowl = make_pattern(43, size=(80, 80))
+            p_hs = make_pattern(44, size=(90, 90))
+            p_wh = make_pattern(45, size=(60, 65))
+            # 确保 btn_warehouse 平均亮度 > 95
+            p_wh[:, :] = np.clip(p_wh.astype(np.int32) + 80, 0, 255).astype(np.uint8)
+
+            imwrite_unicode(platform_dir / "btn_indoor_reno.png", p_reno)
+            imwrite_unicode(platform_dir / "btn_aquarium_collect_e.png", p_aqua_e)
+            imwrite_unicode(platform_dir / "action_feed_bowl.png", p_bowl)
+            imwrite_unicode(platform_dir / "action_hotspring.png", p_hs)
+            imwrite_unicode(platform_dir / "btn_warehouse.png", p_wh)
+
+            paste(canvas, p_wh, (1525, 130))
+
+            # 1. 验证全 8 项新增任务在 dry_run 流水线下全部零异常跑通
+            vision = VisionEngine(template_dir=tpl_root, platform="mock", threshold=0.80)
+            dry_driver = MockDriver(canvas)
+            dry_bot = FarmBot(
+                driver=dry_driver,
+                vision=vision,
+                config={
+                    "dry_run": True,
+                    "action_delay_sec": 0.01,
+                    "jitter_sec": 0.0,
+                    "tap_jitter_px": 0,
+                    "enabled_tasks": [
+                        "npc",
+                        "pet",
+                        "aquarium",
+                        "ranch_gift",
+                        "cabin",
+                        "restaurant",
+                        "cart",
+                        "hotspring",
+                    ],
+                },
+            )
+            dry_summary = dry_bot.run_once()
+            for task_name, count in dry_summary.items():
+                self.assertGreaterEqual(count, 0, f"任务 {task_name} 执行异常")
+            self.assertFalse(dry_bot.is_indoors(canvas))
+            self.assertTrue(dry_bot.is_main_hud_visible(canvas))
+
+            # 2. 验证贴上装修扳手图标后 is_indoors() 准确识别为室内
+            indoor_canvas = canvas.copy()
+            paste(indoor_canvas, p_reno, (1468, 42))
+            self.assertTrue(dry_bot.is_indoors(indoor_canvas))
+
+            # 3. 验证水族箱原地收金币 + 宠物原地喂食 + 温泉原地坐下并按 Q 喝茶
+            spot_canvas = canvas.copy()
+            c_aqua = paste(spot_canvas, p_aqua_e, (1405, 632))
+            c_bowl = paste(spot_canvas, p_bowl, (1415, 775))
+            spot_driver = MockDriver(spot_canvas)
+            spot_bot = FarmBot(
+                driver=spot_driver,
+                vision=vision,
+                config={
+                    "dry_run": False,
+                    "action_delay_sec": 0.01,
+                    "jitter_sec": 0.0,
+                    "tap_jitter_px": 0,
+                    "enabled_tasks": ["aquarium", "pet"],
+                    "tasks": {
+                        "aquarium": {"navigate_from_origin": False},
+                        "pet": {"navigate_from_origin": False, "edge_threshold": 0.35},
+                    },
+                },
+            )
+            self.assertEqual(spot_bot.run_once(), {"aquarium": 1, "pet": 1})
+            self.assertIn(c_aqua, spot_driver.taps)
+            self.assertIn(c_bowl, spot_driver.taps)
+
+            hs_canvas = canvas.copy()
+            c_hs = paste(hs_canvas, p_hs, (1410, 770))
+            hs_driver = MockDriver(hs_canvas)
+            hs_bot = FarmBot(
+                driver=hs_driver,
+                vision=vision,
+                config={
+                    "dry_run": False,
+                    "action_delay_sec": 0.01,
+                    "jitter_sec": 0.0,
+                    "tap_jitter_px": 0,
+                    "enabled_tasks": ["hotspring"],
+                    "tasks": {
+                        "hotspring": {
+                            "navigate_from_origin": False,
+                            "soak_duration_sec": 0.01,
+                            "drink_tea": True,
+                            "edge_threshold": 0.35,
+                        }
+                    },
+                },
+            )
+            self.assertEqual(hs_bot.run_once(), {"hotspring": 2})
+            self.assertEqual(hs_driver.taps[0], c_hs)
 
 
 if __name__ == "__main__":
