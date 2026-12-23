@@ -203,15 +203,16 @@ class PatrolFarmTask(BaseFarmTask):
             logger.warning("养殖列表中未找到指定种子模板 %s，尝试自动选择首个可用作物种子...", seed_tpl)
             h, w = screen.shape[:2]
             confirm_roi: ROI = (int(w * 0.65), int(h * 0.72), w, int(h * 0.90))
-            for rx in (0.71, 0.80, 0.89):
-                bot.tap_point(int(w * rx), int(h * 0.30), label="备选作物种子")
-                time.sleep(0.45)
-                cur = bot.screenshot()
-                confirm = bot.vision.find_one(cur, "plant_confirm", threshold=0.76, roi=confirm_roi)
-                if confirm is not None and _is_yellow_button(cur, confirm):
-                    bot.tap_match(confirm, wait_after=False)
-                    time.sleep(0.55)
-                    return 2
+            for ry in (0.42, 0.59):
+                for rx in (0.70, 0.79, 0.88):
+                    bot.tap_point(int(w * rx), int(h * ry), label="备选作物种子")
+                    time.sleep(0.45)
+                    cur = bot.screenshot()
+                    confirm = bot.vision.find_one(cur, "plant_confirm", threshold=0.76, roi=confirm_roi)
+                    if confirm is not None and _is_yellow_button(cur, confirm):
+                        bot.tap_match(confirm, wait_after=False)
+                        time.sleep(0.55)
+                        return 2
             bot.close_modals()
             return 0
 

@@ -214,6 +214,9 @@ class FarmBot:
                 screen = self.screenshot()
 
             if self.close_modals(max_attempts=1) > 0:
+                # 若刚按 Q 就打开了商店/图鉴等带 Esc 返回钮的子界面而非 NPC 对话，关闭后返回 -1 通知调用方停止重复按 Q
+                if clicks == 0:
+                    return -1
                 clicks += 1
                 continue
 
@@ -256,7 +259,7 @@ class FarmBot:
         return False
 
     def trigger_r_reset(self) -> None:
-        """触发单次 R 复位（户外回中心木桥原点；室内回该房间内部门口原点）。"""
+        """触发单次 R 复位（户外回中心木桥原点；室内回该房间内部门口原点），等待复位落地完全稳定。"""
         if self.dry_run:
             return
         if self.driver.platform_name == "pc":
@@ -265,7 +268,7 @@ class FarmBot:
             screen = self.screenshot()
             h, w = screen.shape[:2]
             self.driver.tap(int(w * 0.968), int(h * 0.932))
-        time.sleep(0.95)
+        time.sleep(1.15)
 
     def reset_to_origin(self, cancel_hold: bool = False) -> None:
         """将角色 100% 确定性复位到户外中心木桥原点（若当前在小屋/餐厅室内则自动先走出大门）。"""

@@ -99,7 +99,11 @@ class NpcGiftTask(BaseFarmTask):
             if bot.is_main_hud_visible(bot.screenshot()):
                 # 按 Q 未进入对话界面，避免无意义重复
                 break
-            actions += bot.advance_npc_dialogue()
+            dlg_res = bot.advance_npc_dialogue()
+            if dlg_res < 0:
+                logger.info("按 Q 打开的是非对话子界面（已自动关闭），停止当前位置重复按 Q。")
+                break
+            actions += dlg_res
             time.sleep(0.4)
         return actions
 

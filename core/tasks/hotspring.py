@@ -14,8 +14,9 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
+from core.vision import ROI
 from .base import BaseFarmTask
-from .patrol_farm import _action_button_roi
+from .patrol_farm import _action_button_roi, _is_yellow_button
 
 if TYPE_CHECKING:
     from core.bot import FarmBot
@@ -79,7 +80,16 @@ class HotSpringTask(BaseFarmTask):
                 logger.info("在温泉中按 Q 触发【喝茶】，激活经验/熟练度大幅提升增益！")
                 bot._trigger_q(bot.screenshot())
                 actions += 1
-                time.sleep(0.6)
+                time.sleep(0.80)
+                tea_scr = bot.screenshot()
+                th, tw = tea_scr.shape[:2]
+                c_roi: ROI = (int(tw * 0.48), int(th * 0.52), int(tw * 0.68), int(th * 0.70))
+                confirm = bot.vision.find_one(tea_scr, "popup_confirm", threshold=0.74, roi=c_roi)
+                if confirm is not None and _is_yellow_button(tea_scr, confirm):
+                    logger.info("检测到每日温泉喝茶增益确认框，点击【确定】领取 24%% 经验加成！")
+                    bot.tap_match(confirm, wait_after=False)
+                    actions += 1
+                    time.sleep(0.75)
             if soak_sec > 0:
                 logger.info("正在温泉中泡澡获取经验 (本阶段浸泡 %.1f 秒)...", soak_sec)
                 time.sleep(soak_sec)

@@ -92,49 +92,57 @@ class RestaurantTask(BaseFarmTask):
         return actions
 
     def _navigate_and_enter_restaurant(self, bot: "FarmBot", edge_th: float) -> bool:
-        """从农场中心木桥出发，登上餐厅木露台并踏上两根蓝门柱中间的蓝色门垫点击进门。"""
-        logger.info("复位至中心桥原点并前往西侧【星宝餐厅】大门...")
-        bot.reset_to_origin(cancel_hold=True)
-        bot.move("up", 1.45)
-        bot.move("left", 2.65)
-        bot.move("up", 0.75)
-        bot.move("left", 1.55)
-        bot.move("up", 0.85)
-        bot.move("left", 1.60)
-        bot.move("up", 0.75)
-        bot.move("down", 0.38)
-        bot.move("left", 0.42)
-        bot.move("up", 0.55)
-        time.sleep(0.45)
+        """从农场中心木桥出发，登上餐厅木露台并踏上两根蓝门柱中间的蓝色门垫点击进门（支持一次自动复位重试）。"""
+        for attempt in range(2):
+            logger.info("复位至中心桥原点并前往西侧【星宝餐厅】大门 (尝试 %d/2)...", attempt + 1)
+            bot.reset_to_origin(cancel_hold=(attempt == 0))
+            bot.move("up", 1.45)
+            bot.move("left", 2.65)
+            bot.move("up", 0.75)
+            bot.move("left", 1.55)
+            bot.move("up", 0.85)
+            bot.move("left", 1.60)
+            bot.move("up", 0.75)
+            bot.move("down", 0.38)
+            bot.move("left", 0.42)
+            bot.move("up", 0.55)
+            time.sleep(0.45)
 
-        if bot.dry_run:
-            logger.info("[模拟运行 DRY-RUN] 已抵达星宝餐厅门垫，计划点击进门。")
-            return True
-
-        # 查找右下角开门进入按钮 (action_enter_door)，如略有偏差做微步校准（绝不按 E 避免触发门牌改名）
-        nudges = [(None, 0.0), ("left", 0.22), ("right", 0.40), ("up", 0.35)]
-        for direction, dur in nudges:
-            if direction is not None:
-                bot.move(direction, dur)
-                time.sleep(0.3)
-            scr = bot.screenshot()
-            door_btn = bot.vision.find_one(
-                scr, "action_enter_door", threshold=edge_th, roi=_action_button_roi(scr), edge=True
-            )
-            if door_btn is not None:
-                logger.info("识别到星宝餐厅【进门按钮】(置信度 %.2f)，点击进入餐厅室内！", door_btn.score)
-                bot.tap_match(door_btn, wait_after=False)
-                time.sleep(0.95)
-                # 兼容户外有未拾取藏品时进门弹出的『确定要离开吗？』确认框
-                scr_c = bot.screenshot()
-                h_c, w_c = scr_c.shape[:2]
-                c_roi: ROI = (int(w_c * 0.48), int(h_c * 0.52), int(w_c * 0.68), int(h_c * 0.70))
-                c_btn = bot.vision.find_one(scr_c, "popup_confirm", threshold=0.75, roi=c_roi)
-                if c_btn is not None and _is_yellow_button(scr_c, c_btn):
-                    logger.info("进餐厅时检测到『场景内还有藏品未拾取』提示，点击【确定】进入餐厅！")
-                    bot.tap_match(c_btn, wait_after=False)
-                time.sleep(4.6)
+            if bot.dry_run:
+                logger.info("[模拟运行 DRY-RUN] 已抵达星宝餐厅门垫，计划点击进门。")
                 return True
+
+            # 查找右下角开门进入按钮 (action_enter_door)，覆盖门柱前后左右的二维微步校准
+            nudges = [
+                (None, 0.0),
+                ("left", 0.24),
+                ("right", 0.44),
+                ("down", 0.42),
+                ("left", 0.30),
+                ("up", 0.38),
+            ]
+            for direction, dur in nudges:
+                if direction is not None:
+                    bot.move(direction, dur)
+                    time.sleep(0.32)
+                scr = bot.screenshot()
+                door_btn = bot.vision.find_one(
+                    scr, "action_enter_door", threshold=edge_th, roi=_action_button_roi(scr), edge=True
+                )
+                if door_btn is not None:
+                    logger.info("识别到星宝餐厅【进门按钮】(置信度 %.2f)，点击进入餐厅室内！", door_btn.score)
+                    bot.tap_match(door_btn, wait_after=False)
+                    time.sleep(0.95)
+                    scr_c = bot.screenshot()
+                    h_c, w_c = scr_c.shape[:2]
+                    c_roi: ROI = (int(w_c * 0.48), int(h_c * 0.52), int(w_c * 0.68), int(h_c * 0.70))
+                    c_btn = bot.vision.find_one(scr_c, "popup_confirm", threshold=0.75, roi=c_roi)
+                    if c_btn is not None and _is_yellow_button(scr_c, c_btn):
+                        logger.info("进餐厅时检测到『场景内还有藏品未拾取』提示，点击【确定】进入餐厅！")
+                        bot.tap_match(c_btn, wait_after=False)
+                    time.sleep(4.6)
+                    if bot.is_indoors():
+                        return True
 
         return False
 

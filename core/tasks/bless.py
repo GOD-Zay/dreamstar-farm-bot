@@ -83,7 +83,7 @@ class BlessStatueTask(BaseFarmTask):
                 bot.tap_match(found)
                 break
 
-        bot.close_modals()
+        bot.clear_ui_and_rewards(max_attempts=4)
         if navigate:
             bot.reset_to_origin()
         return 2
