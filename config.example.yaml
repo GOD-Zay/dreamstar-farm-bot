@@ -31,10 +31,10 @@ loop:
   interval_sec: 180
   max_rounds: 0
 
-# 默认启用的全农场 11 步深度巡检流水线
-# 全部可选任务 (16个):
+# 默认启用的全农场 12 步深度巡检流水线
+# 全部可选任务 (17个):
 #   npc | pet | aquarium | ranch_gift | cabin | restaurant | cart |
-#   patrol_farm | ranch | fishing | bless | hotspring | sell | harvest | plant | water
+#   patrol_farm | ranch | fishing | bless | miracle_farm | hotspring | sell | harvest | plant | water
 # 提示：若希望全程用小推车极速巡航替代步行巡田/牧场/钓鱼，可将 patrol_farm/ranch/fishing 替换为 cart
 enabled_tasks:
   - npc
@@ -47,6 +47,7 @@ enabled_tasks:
   - ranch
   - fishing
   - bless
+  - miracle_farm
   - hotspring
 
 # 各任务精细参数
@@ -135,7 +136,16 @@ tasks:
     # 可选精灵: water(水精灵·伊芙) | merchant(精灵商人·星巴达) | cloud(云精灵·伦克)
     preferred_spirit: water
 
-  # 12. 农场深处牛奶/香料温泉坐下泡澡涨经验（默认弹射器直飞 + 自动按Q喝茶拿24%加成，循环等待期间保持坐姿持续泡澡）
+  # 12. 奇迹农场自动收菜与卖菜（从起始点向右进入传送门 -> 小旋风一键收全图 + 田间自动采摘巡收 -> 果实仓库批量出售 -> 传送回星宝农场）
+  miracle_farm:
+    navigate_from_origin: true
+    do_harvest: true
+    do_sell: true
+    use_whirlwind_robot: true
+    patrol_rows: 3
+    edge_threshold: 0.36
+
+  # 13. 农场深处牛奶/香料温泉坐下泡澡涨经验（默认弹射器直飞 + 自动按Q喝茶拿24%加成，循环等待期间保持坐姿持续泡澡）
   hotspring:
     navigate_from_origin: true
     use_launcher: true

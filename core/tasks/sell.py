@@ -66,20 +66,40 @@ class SellWarehouseTask(BaseFarmTask):
                     actions += 1
 
                 screen = bot.screenshot()
-                sell_btn = bot.vision.find_one(screen, "btn_batch_sell", threshold=0.78)
+                h, w = screen.shape[:2]
+                sell_btn = bot.vision.find_one(screen, "btn_batch_sell", threshold=0.76)
                 if sell_btn is not None:
                     logger.info("点击【批量售卖】(%s)。", cat)
                     bot.tap_match(sell_btn)
                     actions += 1
 
                     if confirm_sell:
+                        # 勾选左下侧『全部』未锁定物品复选框并点击黄色【出售】
+                        mode_scr = bot.screenshot()
+                        cb_x, cb_y = int(w * 0.686), int(h * 0.786)
+                        cb_patch = mode_scr[
+                            max(0, cb_y - int(h * 0.015)) : min(h, cb_y + int(h * 0.015)),
+                            max(0, cb_x - int(w * 0.012)) : min(w, cb_x + int(w * 0.012)),
+                        ]
+                        if cb_patch.size > 0:
+                            mb, mg, mr = cb_patch.mean(axis=(0, 1))
+                            if not (mg > 150 and mg > mr + 25):
+                                bot.tap_point(cb_x, cb_y, label="勾选全部")
+                                actions += 1
+                                bot.sleep(0.45)
+
                         screen = bot.screenshot()
-                        for confirm_tpl in ("sell_confirm", "popup_confirm"):
-                            found = bot.vision.find_one(screen, confirm_tpl, threshold=0.78)
+                        for confirm_tpl in ("btn_warehouse_sell_confirm", "sell_confirm", "popup_confirm"):
+                            found = bot.vision.find_one(screen, confirm_tpl, threshold=0.75)
                             if found is not None:
                                 bot.tap_match(found)
                                 actions += 1
                                 break
+                        screen = bot.screenshot()
+                        sec_confirm = bot.vision.find_one(screen, "popup_confirm", threshold=0.75)
+                        if sec_confirm is not None:
+                            bot.tap_match(sec_confirm)
+                            actions += 1
         finally:
             # 3. 返回农场主界面
             screen = bot.screenshot()

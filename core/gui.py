@@ -76,12 +76,14 @@ def extract_selections_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     tasks_cfg = cfg.get("tasks", {}) or {}
     pf_cfg = tasks_cfg.get("patrol_farm", {}) or {}
     ranch_cfg = tasks_cfg.get("ranch", {}) or {}
+    mf_cfg = tasks_cfg.get("miracle_farm", {}) or {}
     fish_cfg = tasks_cfg.get("fishing", {}) or {}
     bless_cfg = tasks_cfg.get("bless", {}) or {}
     loop_cfg = cfg.get("loop", {}) or {}
 
     pf_enabled = "patrol_farm" in enabled
     ranch_enabled = "ranch" in enabled
+    mf_enabled = "miracle_farm" in enabled
     protect_list = pf_cfg.get("protect_templates", ["protect_bawanghua"])
 
     return {
@@ -101,6 +103,9 @@ def extract_selections_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         # 室内餐厅与小屋
         "task_restaurant": "restaurant" in enabled,
         "task_cabin": "cabin" in enabled,
+        # 奇迹农场收菜与卖菜
+        "do_mf_harvest": bool(mf_enabled and mf_cfg.get("do_harvest", True)),
+        "do_mf_sell": bool(mf_enabled and mf_cfg.get("do_sell", True)),
         # 奇遇、祈福、推车、温泉与售卖
         "task_npc": "npc" in enabled,
         "task_bless": "bless" in enabled,
@@ -197,7 +202,16 @@ def build_runtime_config(base_cfg: Dict[str, Any], selections: Dict[str, Any]) -
         b_cfg = tasks_cfg.setdefault("bless", {})
         b_cfg["preferred_spirit"] = str(selections.get("preferred_spirit", "water"))
 
-    # 12. 仓库批量售卖
+    # 12. 奇迹农场自动收菜与卖菜（支持只勾收菜、只勾卖菜或同时勾选）
+    mf_h = bool(selections.get("do_mf_harvest"))
+    mf_s = bool(selections.get("do_mf_sell"))
+    if mf_h or mf_s:
+        enabled_tasks.append("miracle_farm")
+        mf_cfg = tasks_cfg.setdefault("miracle_farm", {})
+        mf_cfg["do_harvest"] = mf_h
+        mf_cfg["do_sell"] = mf_s
+
+    # 13. 仓库批量售卖
     if selections.get("task_sell"):
         enabled_tasks.append("sell")
 
@@ -250,8 +264,8 @@ class DreamStarFarmGUI:
         self.root.title("元梦之星 · 星宝农场全能自动化控制台")
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
-        win_w = min(max(1160, int(sw * 0.62)), sw - 80)
-        win_h = min(max(860, int(sh * 0.76)), sh - 90)
+        win_w = min(max(1180, int(sw * 0.63)), sw - 70)
+        win_h = min(max(920, int(sh * 0.82)), sh - 70)
         pos_x = max(20, (sw - win_w) // 2)
         pos_y = max(20, (sh - win_h) // 2)
         self.root.geometry(f"{win_w}x{win_h}+{pos_x}+{pos_y}")
@@ -309,6 +323,8 @@ class DreamStarFarmGUI:
             "task_aquarium",
             "task_restaurant",
             "task_cabin",
+            "do_mf_harvest",
+            "do_mf_sell",
             "task_npc",
             "task_bless",
             "task_cart",
@@ -407,9 +423,9 @@ class DreamStarFarmGUI:
         preset_bar.pack(fill=tk.X, pady=(0, 8))
 
         presets = [
-            ("全选日常推荐", self._preset_full_daily),
+            ("全选日常+奇迹", self._preset_full_daily),
             ("仅农田收种浇", self._preset_crops_only),
-            ("仅牧场+钓鱼", self._preset_ranch_fish),
+            ("仅奇迹农场", self._preset_miracle_only),
             ("仅餐厅+小屋", self._preset_indoors_only),
             ("小推车套餐", self._preset_cart_combo),
             ("清空全不选", self._preset_clear_all),
@@ -451,7 +467,15 @@ class DreamStarFarmGUI:
         ttk.Checkbutton(aqua_card, text="110米鱼塘自动钓鱼（咬钩秒提竿）", variable=self.bool_vars["task_fishing"], style="Card.TCheckbutton").grid(row=0, column=0, sticky="w", pady=2)
         ttk.Checkbutton(aqua_card, text="钓鱼台左侧水族箱收集储蓄金币", variable=self.bool_vars["task_aquarium"], style="Card.TCheckbutton").grid(row=0, column=1, sticky="w", pady=2)
 
-        # 4. 餐厅与小屋室内卡片
+        # 4. 奇迹农场收菜与卖菜卡片
+        mf_card = ttk.LabelFrame(left_col, text="【奇迹农场】从起始点向右进入（自动收菜 / 卖菜 & 自动返回星宝农场）", style="Card.TLabelframe", padding=(12, 6))
+        mf_card.pack(fill=tk.X, pady=(0, 7))
+        mf_card.columnconfigure(0, weight=1)
+        mf_card.columnconfigure(1, weight=1)
+        ttk.Checkbutton(mf_card, text="奇迹农场收菜（小旋风全收 + 自动采摘巡田）", variable=self.bool_vars["do_mf_harvest"], style="Card.TCheckbutton").grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Checkbutton(mf_card, text="奇迹农场卖菜（果实仓库一键批量出售）", variable=self.bool_vars["do_mf_sell"], style="Card.TCheckbutton").grid(row=0, column=1, sticky="w", pady=2)
+
+        # 5. 餐厅与小屋室内卡片
         indoor_card = ttk.LabelFrame(left_col, text="【餐厅与小屋室内】自动进门处理 & 自动出门回农场", style="Card.TLabelframe", padding=(12, 6))
         indoor_card.pack(fill=tk.X, pady=(0, 7))
         ttk.Checkbutton(
@@ -715,6 +739,8 @@ class DreamStarFarmGUI:
             ("task_aquarium", "水族箱"),
             ("task_restaurant", "餐厅"),
             ("task_cabin", "小屋6机"),
+            ("do_mf_harvest", "奇迹收菜"),
+            ("do_mf_sell", "奇迹卖菜"),
             ("task_npc", "随机NPC"),
             ("task_bless", "祈福"),
             ("task_cart", "小推车"),
@@ -751,11 +777,16 @@ class DreamStarFarmGUI:
                 "task_aquarium",
                 "task_restaurant",
                 "task_cabin",
+                "do_mf_harvest",
+                "do_mf_sell",
                 "task_npc",
                 "task_bless",
                 "task_hotspring",
             ]
         )
+
+    def _preset_miracle_only(self) -> None:
+        self._set_all_tasks(["do_mf_harvest", "do_mf_sell"])
 
     def _preset_crops_only(self) -> None:
         self.bool_vars["protect_rare_crop"].set(True)

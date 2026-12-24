@@ -90,7 +90,7 @@ class TestDreamStarFarmBot(unittest.TestCase):
         with self.assertRaises(ValueError):
             create_driver("unknown_os", cfg)
 
-    def test_task_registry_contains_all_sixteen_tasks(self) -> None:
+    def test_task_registry_contains_all_seventeen_tasks(self) -> None:
         expected = (
             "npc",
             "pet",
@@ -103,6 +103,7 @@ class TestDreamStarFarmBot(unittest.TestCase):
             "ranch",
             "fishing",
             "bless",
+            "miracle_farm",
             "hotspring",
             "sell",
             "harvest",
@@ -111,7 +112,7 @@ class TestDreamStarFarmBot(unittest.TestCase):
         )
         for name in expected:
             self.assertIn(name, TASK_REGISTRY)
-        self.assertEqual(len(TASK_REGISTRY), 16)
+        self.assertEqual(len(TASK_REGISTRY), 17)
 
     def test_auto_resolution_scaling_and_yellow_button_guard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -268,6 +269,7 @@ class TestDreamStarFarmBot(unittest.TestCase):
             p_bowl = make_pattern(43, size=(80, 80))
             p_hs = make_pattern(44, size=(90, 90))
             p_wh = make_pattern(45, size=(60, 65))
+            p_mf_coin = make_pattern(46, size=(46, 46))
             # 确保 btn_warehouse 平均亮度 > 95
             p_wh[:, :] = np.clip(p_wh.astype(np.int32) + 80, 0, 255).astype(np.uint8)
 
@@ -276,6 +278,7 @@ class TestDreamStarFarmBot(unittest.TestCase):
             imwrite_unicode(platform_dir / "action_feed_bowl.png", p_bowl)
             imwrite_unicode(platform_dir / "action_hotspring.png", p_hs)
             imwrite_unicode(platform_dir / "btn_warehouse.png", p_wh)
+            imwrite_unicode(platform_dir / "icon_mf_coin.png", p_mf_coin)
 
             paste(canvas, p_wh, (1525, 130))
 
@@ -298,6 +301,7 @@ class TestDreamStarFarmBot(unittest.TestCase):
                         "cabin",
                         "restaurant",
                         "cart",
+                        "miracle_farm",
                         "hotspring",
                     ],
                 },
@@ -306,12 +310,17 @@ class TestDreamStarFarmBot(unittest.TestCase):
             for task_name, count in dry_summary.items():
                 self.assertGreaterEqual(count, 0, f"任务 {task_name} 执行异常")
             self.assertFalse(dry_bot.is_indoors(canvas))
+            self.assertFalse(dry_bot.is_in_miracle_farm(canvas))
             self.assertTrue(dry_bot.is_main_hud_visible(canvas))
 
-            # 2. 验证贴上装修扳手图标后 is_indoors() 准确识别为室内
+            # 2. 验证贴上装修扳手图标后 is_indoors() 准确识别为室内，贴上菠萝币后识别为奇迹农场
             indoor_canvas = canvas.copy()
             paste(indoor_canvas, p_reno, (1468, 42))
             self.assertTrue(dry_bot.is_indoors(indoor_canvas))
+
+            mf_canvas = canvas.copy()
+            paste(mf_canvas, p_mf_coin, (922, 46))
+            self.assertTrue(dry_bot.is_in_miracle_farm(mf_canvas))
 
             # 3. 验证水族箱原地收金币 + 宠物原地喂食 + 温泉原地坐下并按 Q 喝茶
             spot_canvas = canvas.copy()
@@ -406,6 +415,16 @@ class TestDreamStarFarmBot(unittest.TestCase):
         self.assertFalse(restored["do_crop_water"])
         self.assertTrue(restored["task_fishing"])
         self.assertFalse(restored["task_restaurant"])
+
+        # 2b. 验证只勾选「奇迹农场收菜」（不卖菜）精准生成 miracle_farm 任务参数
+        sel_mf_only = dict(sel_harvest_fish, do_crop_harvest=False, task_fishing=False, do_mf_harvest=True, do_mf_sell=False)
+        built_mf = build_runtime_config(base_cfg, sel_mf_only)
+        self.assertEqual(built_mf["enabled_tasks"], ["miracle_farm"])
+        self.assertTrue(built_mf["tasks"]["miracle_farm"]["do_harvest"])
+        self.assertFalse(built_mf["tasks"]["miracle_farm"]["do_sell"])
+        restored_mf = extract_selections_from_config(built_mf)
+        self.assertTrue(restored_mf["do_mf_harvest"])
+        self.assertFalse(restored_mf["do_mf_sell"])
 
         # 3. 验证 request_stop() 可在调度前/调度中立即优雅停止
         with tempfile.TemporaryDirectory() as tmp:

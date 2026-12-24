@@ -136,9 +136,21 @@ class FarmBot:
             time.sleep(0.35)
 
     def is_main_hud_visible(self, screen: Optional[np.ndarray] = None) -> bool:
-        """判断当前是否处于无暗色遮罩的正常主界面（通过右上角仓库图标边缘匹配 + 亮度双重校验，兼容户外/小屋/餐厅且防止『恭喜获得』半透明遮罩误判）。"""
+        """判断当前是否处于无暗色遮罩的正常主界面（兼容星宝农场户外、小屋、餐厅与奇迹农场，并防止『恭喜获得』半透明遮罩误判）。"""
         img = screen if screen is not None else self.screenshot()
         h, w = img.shape[:2]
+
+        # 奇迹农场主界面校验：顶部存在高亮菠萝币且左上角无 Esc 子面板返回钮
+        coin_roi: ROI = (int(w * 0.54), 0, int(w * 0.65), int(h * 0.13))
+        mf_coin = self.vision.find_one(img, "icon_mf_coin", threshold=0.76, roi=coin_roi)
+        if mf_coin is not None:
+            top_left_roi: ROI = (0, 0, int(w * 0.11), int(h * 0.15))
+            if self.vision.find_one(img, "btn_back_esc", threshold=0.60, roi=top_left_roi, edge=True) is not None:
+                return False
+            cx1, cy1, cx2, cy2 = mf_coin.box
+            cpatch = img[max(0, cy1) : min(h, cy2), max(0, cx1) : min(w, cx2)]
+            return cpatch.size > 0 and float(cpatch.mean()) > 95.0
+
         wh_roi: ROI = (int(w * 0.92), int(h * 0.12), w, int(h * 0.25))
         match = self.vision.find_one(img, "btn_warehouse", threshold=0.65, roi=wh_roi, edge=True)
         if match is None:
@@ -158,6 +170,47 @@ class FarmBot:
             self.vision.find_one(img, "btn_indoor_reno", threshold=0.65, roi=reno_roi, edge=True)
             is not None
         )
+
+    def is_in_miracle_farm(self, screen: Optional[np.ndarray] = None) -> bool:
+        """检测角色当前是否处于【奇迹农场】子世界（顶部货币栏显示菠萝金币图标 icon_mf_coin）。"""
+        img = screen if screen is not None else self.screenshot()
+        h, w = img.shape[:2]
+        coin_roi: ROI = (int(w * 0.54), 0, int(w * 0.65), int(h * 0.13))
+        return self.vision.find_one(img, "icon_mf_coin", threshold=0.76, roi=coin_roi) is not None
+
+    def exit_miracle_farm(self) -> None:
+        """从奇迹农场通过右上角『Esc 更多玩法 -> 星宝农场』安全传送回星宝农场中心木桥。"""
+        if self.dry_run:
+            logger.info("[模拟运行 DRY-RUN] 计划从奇迹农场传送返回星宝农场")
+            return
+
+        logger.info("正在从【奇迹农场】通过传送面板返回【星宝农场】...")
+        self.close_modals(max_attempts=3)
+        scr = self.screenshot()
+        if not self.is_in_miracle_farm(scr):
+            self.reset_to_origin(cancel_hold=False)
+            return
+
+        h, w = scr.shape[:2]
+        self.tap_point(int(w * 0.966), int(h * 0.077), label="打开更多玩法传送面板")
+        time.sleep(0.95)
+
+        panel_scr = self.screenshot()
+        star_card = self.vision.find_one(panel_scr, "btn_goto_star_farm", threshold=0.72)
+        if star_card is not None:
+            self.tap_match(star_card, wait_after=False)
+        else:
+            self.tap_point(int(w * 0.900), int(h * 0.580), label="传送回星宝农场")
+
+        time.sleep(1.0)
+        check_scr = self.screenshot()
+        confirm = self.vision.find_one(check_scr, "popup_confirm", threshold=0.75)
+        if confirm is not None:
+            self.tap_match(confirm, wait_after=False)
+
+        time.sleep(7.6)
+        self.clear_ui_and_rewards(max_attempts=4)
+        self.trigger_r_reset()
 
     def close_modals(self, max_attempts: int = 4) -> int:
         """检查画面中是否存在子界面返回按钮 (btn_back_esc) 或弹窗关闭按钮 (popup_close)，若有则自动关闭。"""
@@ -293,7 +346,14 @@ class FarmBot:
             return
 
         self.clear_ui_and_rewards(max_attempts=4)
-        if self.is_indoors():
+        cur_scr = self.screenshot()
+        if self.is_in_miracle_farm(cur_scr):
+            logger.info("检测到角色当前处于奇迹农场，自动传送返回星宝农场...")
+            self.exit_miracle_farm()
+            if cancel_hold:
+                self.cancel_held_item()
+            return
+        if self.is_indoors(cur_scr):
             logger.info("检测到角色当前处于室内场景，自动走出大门返回农场...")
             self.exit_interior_room(room_name="室内场景")
             if cancel_hold:

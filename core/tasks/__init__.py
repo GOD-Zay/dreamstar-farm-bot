@@ -13,6 +13,7 @@
 - fishing:     110米鱼塘全自动清塘钓鱼（自动抛竿 + 25FPS 金黄咬钩识别秒提竿）
 - bless:       神像每日自动祈福（三大精灵选择）
 - hotspring:   桥右弹射器直飞农场深处牛奶温泉坐下泡澡涨经验（循环挂机期间全程泡澡）
+- miracle_farm: 从起始点向右进入奇迹农场（小旋风一键全收 + 田间自动采摘巡收 + 果实仓库批量出售 + 返回星宝农场）
 - sell:        仓库自动分类批量售卖（作物 / 动物 / 水产 / 加工）
 - harvest:     独立单点/一键收菜
 - plant:       独立单点/一键种菜
@@ -31,6 +32,7 @@ from .cart import FarmCartTask
 from .fishing import FishingTask
 from .harvest import HarvestTask
 from .hotspring import HotSpringTask
+from .miracle_farm import MiracleFarmTask
 from .npc import NpcGiftTask
 from .patrol_farm import PatrolFarmTask
 from .pet import PetFeedTask
@@ -53,6 +55,7 @@ TASK_REGISTRY: Dict[str, Type[BaseFarmTask]] = {
     RanchTask.name: RanchTask,
     FishingTask.name: FishingTask,
     BlessStatueTask.name: BlessStatueTask,
+    MiracleFarmTask.name: MiracleFarmTask,
     HotSpringTask.name: HotSpringTask,
     SellWarehouseTask.name: SellWarehouseTask,
     HarvestTask.name: HarvestTask,
@@ -73,6 +76,7 @@ __all__ = [
     "RanchTask",
     "FishingTask",
     "BlessStatueTask",
+    "MiracleFarmTask",
     "HotSpringTask",
     "SellWarehouseTask",
     "HarvestTask",
