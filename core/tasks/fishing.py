@@ -61,6 +61,8 @@ class FishingTask(BaseFarmTask):
         consecutive_misses = 0
 
         for attempt in range(1, max_catches + 1):
+            if bot.should_stop:
+                break
             cast_pt = self._wait_ready_to_cast(bot, edge_th, timeout_sec=4.0)
             if cast_pt is None:
                 logger.info("鱼塘已无可用鱼竿/鱼饵状态（可钓次数已全部钓空），结束钓鱼。")

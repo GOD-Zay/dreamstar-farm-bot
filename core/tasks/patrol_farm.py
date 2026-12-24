@@ -115,6 +115,8 @@ class PatrolFarmTask(BaseFarmTask):
 
         # 1. 正向切片：从农田东侧边缘 (A=0) 向西横扫至西瓜屋前最西边缘 (A=5.0s)
         for idx, w_depth in enumerate(w_slices):
+            if bot.should_stop:
+                break
             logger.info("[全田扫描 正向切片 %d/%d] 深度 W=%.2fs", idx + 1, len(w_slices), w_depth)
             bot.reset_to_origin(cancel_hold=False)
             bot.move("up", 1.45)
@@ -124,6 +126,8 @@ class PatrolFarmTask(BaseFarmTask):
             bot.move("right", 0.65)
 
             for step_i in range(a_steps):
+                if bot.should_stop:
+                    break
                 total_actions += self._handle_current_plot(
                     bot, do_harvest, do_plant, do_water, seed_tpl, protect_list, edge_th, require_card=True
                 )
@@ -132,19 +136,24 @@ class PatrolFarmTask(BaseFarmTask):
 
         # 2. 东侧右后角补扫：农田随深度向右偏转，从 A=0.65s 直达中后段后向右横跨至 D=+0.45s 覆盖最右边缘
         for corner_w in (4.15, 4.65, 5.15, 5.65, 6.10):
+            if bot.should_stop:
+                break
             logger.info("[全田扫描 右后边缘补扫] 深度 W=%.2fs", corner_w)
             bot.reset_to_origin(cancel_hold=False)
             bot.move("up", 1.45)
             bot.move("left", 0.65)
             bot.move("up", corner_w - 1.45)
             for _ in range(4):
+                if bot.should_stop:
+                    break
                 total_actions += self._handle_current_plot(
                     bot, do_harvest, do_plant, do_water, seed_tpl, protect_list, edge_th, require_card=True
                 )
                 bot.move("right", 0.30, wait_after=True)
-            total_actions += self._handle_current_plot(
-                bot, do_harvest, do_plant, do_water, seed_tpl, protect_list, edge_th, require_card=True
-            )
+            if not bot.should_stop:
+                total_actions += self._handle_current_plot(
+                    bot, do_harvest, do_plant, do_water, seed_tpl, protect_list, edge_th, require_card=True
+                )
 
         bot.reset_to_origin(cancel_hold=True)
         return total_actions

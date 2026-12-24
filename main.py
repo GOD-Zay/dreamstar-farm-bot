@@ -83,6 +83,11 @@ def parse_args() -> argparse.Namespace:
         help="保存每次识别命中的调试标注图到 debug/ 目录",
     )
     parser.add_argument(
+        "--gui",
+        action="store_true",
+        help="打开可视化图形操作界面（可自由勾选收菜、种菜、浇水、钓鱼等操作）",
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -93,6 +98,11 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    if args.gui:
+        from core.gui import launch_gui
+
+        return launch_gui(config_path=args.config)
+
     setup_logging(verbose=args.verbose)
     logger = logging.getLogger(__name__)
 

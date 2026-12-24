@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import random
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -37,7 +38,22 @@ class FarmBot:
         self.action_delay_sec = float(config.get("action_delay_sec", 0.45))
         self.jitter_sec = float(config.get("jitter_sec", 0.15))
         self.tap_jitter_px = int(config.get("tap_jitter_px", 3))
+        self._stop_event = threading.Event()
         self.tasks: List[BaseFarmTask] = self._build_tasks()
+
+    @property
+    def should_stop(self) -> bool:
+        """指示外部（如 GUI 停止按钮）是否已请求中止当前运行。"""
+        return self._stop_event.is_set()
+
+    def request_stop(self) -> None:
+        """请求优雅中止当前正在执行的任务或循环。"""
+        logger.info("收到停止指令，将在当前动作结束后立即安全停止...")
+        self._stop_event.set()
+
+    def clear_stop(self) -> None:
+        """重置停止标志位。"""
+        self._stop_event.clear()
 
     def _build_tasks(self) -> List[BaseFarmTask]:
         enabled = self.config.get(
@@ -77,7 +93,7 @@ class FarmBot:
     def sleep(self, base_sec: Optional[float] = None, jitter: bool = True) -> None:
         base = self.action_delay_sec if base_sec is None else base_sec
         extra = random.uniform(0.0, self.jitter_sec) if jitter else 0.0
-        time.sleep(max(0.02, base + extra))
+        self._stop_event.wait(timeout=max(0.02, base + extra))
 
     def tap_point(self, x: int, y: int, label: str = "") -> None:
         """执行带微小随机偏移的点击；dry_run 模式下仅记录日志不真正点击。"""
@@ -423,6 +439,9 @@ class FarmBot:
         summary: Dict[str, int] = {}
         logger.info("========== 开始新一轮农场全自动巡检（平台: %s）==========", self.driver.platform_name)
         for task in self.tasks:
+            if self.should_stop:
+                logger.info("检测到停止信号，已中止后续任务调度。")
+                break
             logger.info("--- 执行任务: %s (%s) ---", task.display_name, task.name)
             try:
                 actions = task.run(self)
@@ -435,21 +454,26 @@ class FarmBot:
         return summary
 
     def run_loop(self, interval_sec: Optional[int] = None, max_rounds: Optional[int] = None) -> None:
-        """定时循环执行农场巡检（若末尾启用了 hotspring 任务，等待期间角色将全程坐在温泉内持续涨经验），按 Ctrl+C 优雅退出。"""
+        """定时循环执行农场巡检（若末尾启用了 hotspring 任务，等待期间角色将全程坐在温泉内持续涨经验），按 Ctrl+C 或点击 GUI 停止可优雅退出。"""
         loop_cfg = self.config.get("loop", {}) or {}
         interval = int(loop_cfg.get("interval_sec", 180) if interval_sec is None else interval_sec)
         limit = int(loop_cfg.get("max_rounds", 0) if max_rounds is None else max_rounds)
 
         round_idx = 0
         try:
-            while True:
+            while not self.should_stop:
                 round_idx += 1
                 logger.info("第 %d 轮巡检开始...", round_idx)
                 self.run_once()
+                if self.should_stop:
+                    logger.info("循环巡检已按指令安全停止。")
+                    break
                 if limit > 0 and round_idx >= limit:
                     logger.info("已达到最大巡检轮次 (%d)，正常退出。", limit)
                     break
-                logger.info("等待 %d 秒后开始下一轮巡检（若在温泉中将持续泡澡涨经验，按 Ctrl+C 可随时停止）...", interval)
-                time.sleep(interval)
+                logger.info("等待 %d 秒后开始下一轮巡检（若在温泉中将持续泡澡涨经验，可随时停止）...", interval)
+                if self._stop_event.wait(timeout=max(1, interval)):
+                    logger.info("等待期间收到停止指令，已退出循环巡检。")
+                    break
         except KeyboardInterrupt:
             logger.info("收到手动中断信号，正在安全退出...")

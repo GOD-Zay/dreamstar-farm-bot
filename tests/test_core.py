@@ -11,6 +11,8 @@ import cv2
 import numpy as np
 
 from core.bot import FarmBot
+from core.config import load_config
+from core.gui import build_runtime_config, extract_selections_from_config
 from core.tasks import TASK_REGISTRY
 from core.tasks.patrol_farm import _is_yellow_button
 from core.vision import MatchResult, VisionEngine, imwrite_unicode
@@ -359,6 +361,61 @@ class TestDreamStarFarmBot(unittest.TestCase):
             )
             self.assertEqual(hs_bot.run_once(), {"hotspring": 2})
             self.assertEqual(hs_driver.taps[0], c_hs)
+
+    def test_gui_granular_task_selection_and_graceful_stop(self) -> None:
+        """验证 GUI 细粒度勾选（如只勾收菜+钓鱼、只勾餐厅+小屋）配置编译及优雅停止机制。"""
+        base_cfg = load_config("config.example.yaml")
+
+        # 1. 用户只勾选「收菜」+「钓鱼」（不种菜、不浇水）
+        sel_harvest_fish = {
+            "do_crop_harvest": True,
+            "do_crop_plant": False,
+            "do_crop_water": False,
+            "protect_rare_crop": True,
+            "do_ranch_harvest": False,
+            "do_ranch_feed": False,
+            "task_pet": False,
+            "task_ranch_gift": False,
+            "task_fishing": True,
+            "task_aquarium": False,
+            "task_restaurant": False,
+            "task_cabin": False,
+            "task_npc": False,
+            "task_bless": False,
+            "task_cart": False,
+            "task_hotspring": False,
+            "task_sell": False,
+            "platform": "pc",
+            "max_catches": 20,
+            "preferred_spirit": "merchant",
+            "interval_sec": 150,
+            "dry_run": True,
+        }
+        built = build_runtime_config(base_cfg, sel_harvest_fish)
+        self.assertEqual(built["enabled_tasks"], ["patrol_farm", "fishing"])
+        self.assertTrue(built["tasks"]["patrol_farm"]["do_harvest"])
+        self.assertFalse(built["tasks"]["patrol_farm"]["do_plant"])
+        self.assertFalse(built["tasks"]["patrol_farm"]["do_water"])
+        self.assertEqual(built["tasks"]["patrol_farm"]["protect_templates"], ["protect_bawanghua"])
+        self.assertEqual(built["tasks"]["fishing"]["max_catches"], 20)
+
+        # 2. 反向提取复选框状态应与用户勾选完全一致
+        restored = extract_selections_from_config(built)
+        self.assertTrue(restored["do_crop_harvest"])
+        self.assertFalse(restored["do_crop_plant"])
+        self.assertFalse(restored["do_crop_water"])
+        self.assertTrue(restored["task_fishing"])
+        self.assertFalse(restored["task_restaurant"])
+
+        # 3. 验证 request_stop() 可在调度前/调度中立即优雅停止
+        with tempfile.TemporaryDirectory() as tmp:
+            canvas = np.full((360, 640, 3), 20, dtype=np.uint8)
+            driver = MockDriver(canvas)
+            vision = VisionEngine(template_dir=Path(tmp) / "templates", platform="mock")
+            bot = FarmBot(driver=driver, vision=vision, config=built)
+            bot.request_stop()
+            self.assertTrue(bot.should_stop)
+            self.assertEqual(bot.run_once(), {})
 
 
 if __name__ == "__main__":

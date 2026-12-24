@@ -50,6 +50,8 @@ class RanchTask(BaseFarmTask):
 
         total_actions = 0
         for idx, w_depth in enumerate(w_slices):
+            if bot.should_stop:
+                break
             logger.info("[牧场扫描 切片 %d/%d] 深度 W=%.2fs", idx + 1, len(w_slices), w_depth)
             bot.reset_to_origin(cancel_hold=True)
             # 绕过桥右星形雕像与木箱，先进入牧场左侧无障碍通道再抵达对应深度向右横扫
@@ -59,6 +61,8 @@ class RanchTask(BaseFarmTask):
                 bot.move("up", w_depth - 1.45)
 
             for step_i in range(d_steps):
+                if bot.should_stop:
+                    break
                 total_actions += self._handle_current_animal(
                     bot, do_harvest, do_feed, edge_th, require_card=True
                 )
