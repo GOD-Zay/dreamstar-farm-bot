@@ -65,18 +65,25 @@ class FarmBot:
                 "ranch_gift",
                 "cabin",
                 "restaurant",
-                "patrol_farm",
-                "ranch",
+                "cart",
                 "fishing",
                 "bless",
+                "miracle_farm",
                 "hotspring",
             ],
         )
         tasks_cfg = self.config.get("tasks", {}) or {}
         instances: List[BaseFarmTask] = []
+        legacy_cart_aliases = {"patrol_farm", "ranch", "harvest", "plant", "water"}
+        seen_names = set()
 
         for name in enabled:
-            task_cls = TASK_REGISTRY.get(name)
+            resolved = "cart" if name in legacy_cart_aliases else name
+            if resolved != name:
+                logger.info("旧版徒步任务 '%s' 已统一升级为农耕小推车任务 'cart'。", name)
+            if resolved in seen_names:
+                continue
+            task_cls = TASK_REGISTRY.get(resolved)
             if task_cls is None:
                 logger.warning(
                     "未知的任务名称 '%s'，已跳过（可用任务: %s）。",
@@ -84,7 +91,8 @@ class FarmBot:
                     list(TASK_REGISTRY.keys()),
                 )
                 continue
-            instances.append(task_cls(tasks_cfg.get(name, {}) or {}))
+            seen_names.add(resolved)
+            instances.append(task_cls(tasks_cfg.get(resolved, {}) or {}))
         return instances
 
     def screenshot(self) -> np.ndarray:
@@ -162,14 +170,24 @@ class FarmBot:
         return float(patch.mean()) > 95.0
 
     def is_indoors(self, screen: Optional[np.ndarray] = None) -> bool:
-        """检测角色当前是否处于农场小屋或星宝餐厅室内（室内右上角第4个图标为青蓝色扳手『装修』btn_indoor_reno，户外为橙红色『装饰』）。"""
+        """检测角色当前是否处于农场小屋、星宝餐厅或居民 NPC 小屋室内。
+
+        1. 农场小屋与餐厅室内右上角显示青蓝色扳手『装修』(btn_indoor_reno)；
+        2. 5 栋居民 NPC 小屋室内隐藏了装修按钮，但房间外围左下角区域为纯黑背景且主界面仓库按钮可见。
+        """
         img = screen if screen is not None else self.screenshot()
         h, w = img.shape[:2]
         reno_roi: ROI = (int(w * 0.87), int(h * 0.02), int(w * 0.97), int(h * 0.15))
-        return (
-            self.vision.find_one(img, "btn_indoor_reno", threshold=0.65, roi=reno_roi, edge=True)
-            is not None
-        )
+        if self.vision.find_one(img, "btn_indoor_reno", threshold=0.65, roi=reno_roi, edge=True) is not None:
+            return True
+
+        # 居民小屋室内检测：左下侧外围为纯黑虚空背景，且主界面右上角仓库图标正常显示（排除黑屏转场加载页）
+        void_patch = img[int(h * 0.70) : int(h * 0.86), int(w * 0.01) : int(w * 0.15)]
+        if void_patch.size > 0 and float(np.mean(np.all(void_patch < 14, axis=2))) > 0.88:
+            wh_roi: ROI = (int(w * 0.92), int(h * 0.12), w, int(h * 0.25))
+            if self.vision.find_one(img, "btn_warehouse", threshold=0.65, roi=wh_roi, edge=True) is not None:
+                return True
+        return False
 
     def is_in_miracle_farm(self, screen: Optional[np.ndarray] = None) -> bool:
         """检测角色当前是否处于【奇迹农场】子世界（顶部货币栏显示菠萝金币图标 icon_mf_coin）。"""

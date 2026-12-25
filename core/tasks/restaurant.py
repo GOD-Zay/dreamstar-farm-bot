@@ -24,8 +24,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from core.vision import ROI, MatchResult
-from .base import BaseFarmTask
-from .patrol_farm import _action_button_roi, _is_yellow_button
+from .base import BaseFarmTask, _action_button_roi, _is_yellow_button
 
 if TYPE_CHECKING:
     from core.bot import FarmBot

@@ -8,7 +8,7 @@
 
 常用示例：
   python main.py --platform emulator --dry-run
-  python main.py --platform pc --tasks harvest plant water
+  python main.py --platform pc --tasks cart cabin npc
   python main.py --platform android --loop --interval 120
   python main.py --platform ios --loop
 """

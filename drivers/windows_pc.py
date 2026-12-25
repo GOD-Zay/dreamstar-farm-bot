@@ -76,8 +76,8 @@ class WindowsPCDriver(DeviceDriver):
         region = self._get_capture_region()
         if win is not None:
             try:
-                # 轻点游戏画面顶部中央纯天空安全像素 (0.35*W, 0.04*H)，确保 Unreal Engine 立即获得键盘输入焦点
-                self.tap(int(region["width"] * 0.35), int(region["height"] * 0.04))
+                # 轻点顶部中央金币数值底栏 (0.51*W, 0.072*H)：属于纯只读 HUD 控件，既能 100% 激活 UE 客户端键盘焦点，又不会穿透点击到室内 3D 墙纸家具
+                self.tap(int(region["width"] * 0.51), int(region["height"] * 0.072))
                 time.sleep(0.15)
             except Exception:
                 pass

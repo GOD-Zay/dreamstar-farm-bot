@@ -15,8 +15,7 @@ import time
 from typing import TYPE_CHECKING
 
 from core.vision import ROI
-from .base import BaseFarmTask
-from .patrol_farm import _action_button_roi, _is_yellow_button
+from .base import BaseFarmTask, _action_button_roi, _is_yellow_button
 
 if TYPE_CHECKING:
     from core.bot import FarmBot

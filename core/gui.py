@@ -71,9 +71,10 @@ def enable_windows_high_dpi() -> None:
 
 
 def extract_selections_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    """从配置字典还原 GUI 各复选框与参数控件的状态。"""
+    """从配置字典还原 GUI 各复选框与参数控件的状态（农田与牧场统一由农耕小推车 cart 执行）。"""
     enabled = set(cfg.get("enabled_tasks", []) or [])
     tasks_cfg = cfg.get("tasks", {}) or {}
+    cart_cfg = tasks_cfg.get("cart", {}) or {}
     pf_cfg = tasks_cfg.get("patrol_farm", {}) or {}
     ranch_cfg = tasks_cfg.get("ranch", {}) or {}
     mf_cfg = tasks_cfg.get("miracle_farm", {}) or {}
@@ -81,20 +82,37 @@ def extract_selections_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     bless_cfg = tasks_cfg.get("bless", {}) or {}
     loop_cfg = cfg.get("loop", {}) or {}
 
-    pf_enabled = "patrol_farm" in enabled
-    ranch_enabled = "ranch" in enabled
+    cart_enabled = "cart" in enabled
+    pf_legacy = "patrol_farm" in enabled
+    ranch_legacy = "ranch" in enabled
     mf_enabled = "miracle_farm" in enabled
-    protect_list = pf_cfg.get("protect_templates", ["protect_bawanghua"])
+
+    if cart_enabled:
+        crop_default = bool(cart_cfg.get("do_crops", True))
+        ranch_default = bool(cart_cfg.get("do_ranch", True))
+        do_crop_h = bool(cart_cfg.get("do_crop_harvest", crop_default))
+        do_crop_p = bool(cart_cfg.get("do_crop_plant", crop_default))
+        do_crop_w = bool(cart_cfg.get("do_crop_water", crop_default))
+        do_ranch_h = bool(cart_cfg.get("do_ranch_harvest", ranch_default))
+        do_ranch_f = bool(cart_cfg.get("do_ranch_feed", ranch_default))
+        protect_rare = bool(cart_cfg.get("avoid_centerpiece", True))
+    else:
+        do_crop_h = bool(pf_legacy and pf_cfg.get("do_harvest", True)) or ("harvest" in enabled)
+        do_crop_p = bool(pf_legacy and pf_cfg.get("do_plant", True)) or ("plant" in enabled)
+        do_crop_w = bool(pf_legacy and pf_cfg.get("do_water", True)) or ("water" in enabled)
+        do_ranch_h = bool(ranch_legacy and ranch_cfg.get("do_harvest", True))
+        do_ranch_f = bool(ranch_legacy and ranch_cfg.get("do_feed", True))
+        protect_rare = bool(cart_cfg.get("avoid_centerpiece", True))
 
     return {
-        # 农田细粒度开关
-        "do_crop_harvest": bool(pf_enabled and pf_cfg.get("do_harvest", True)) or ("harvest" in enabled),
-        "do_crop_plant": bool(pf_enabled and pf_cfg.get("do_plant", True)) or ("plant" in enabled),
-        "do_crop_water": bool(pf_enabled and pf_cfg.get("do_water", True)) or ("water" in enabled),
-        "protect_rare_crop": bool(protect_list),
-        # 牧场、宠物与码头
-        "do_ranch_harvest": bool(ranch_enabled and ranch_cfg.get("do_harvest", True)),
-        "do_ranch_feed": bool(ranch_enabled and ranch_cfg.get("do_feed", True)),
+        # 农田小推车细粒度开关
+        "do_crop_harvest": do_crop_h,
+        "do_crop_plant": do_crop_p,
+        "do_crop_water": do_crop_w,
+        "protect_rare_crop": protect_rare,
+        # 牧场小推车、宠物与码头
+        "do_ranch_harvest": do_ranch_h,
+        "do_ranch_feed": do_ranch_f,
         "task_pet": "pet" in enabled,
         "task_ranch_gift": "ranch_gift" in enabled,
         # 鱼塘与水族箱
@@ -106,10 +124,9 @@ def extract_selections_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         # 奇迹农场收菜与卖菜
         "do_mf_harvest": bool(mf_enabled and mf_cfg.get("do_harvest", True)),
         "do_mf_sell": bool(mf_enabled and mf_cfg.get("do_sell", True)),
-        # 奇遇、祈福、推车、温泉与售卖
+        # 奇遇、祈福、温泉与售卖
         "task_npc": "npc" in enabled,
         "task_bless": "bless" in enabled,
-        "task_cart": "cart" in enabled,
         "task_hotspring": "hotspring" in enabled,
         "task_sell": "sell" in enabled,
         # 运行参数
@@ -123,7 +140,7 @@ def extract_selections_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def build_runtime_config(base_cfg: Dict[str, Any], selections: Dict[str, Any]) -> Dict[str, Any]:
-    """将 GUI 界面勾选的各项细粒度操作与参数编译为 FarmBot 标准运行配置。"""
+    """将 GUI 界面勾选的各项细粒度操作与参数编译为 FarmBot 标准运行配置（农田与牧场统一走小推车 cart）。"""
     cfg = copy.deepcopy(base_cfg)
     cfg["platform"] = str(selections.get("platform", "pc"))
     cfg["dry_run"] = bool(selections.get("dry_run", False))
@@ -132,9 +149,13 @@ def build_runtime_config(base_cfg: Dict[str, Any], selections: Dict[str, Any]) -
     cfg["loop"]["interval_sec"] = max(10, int(selections.get("interval_sec", 180)))
 
     tasks_cfg = cfg.setdefault("tasks", {})
+    # 清理已废弃的旧版徒步配置键
+    for deprecated_key in ("patrol_farm", "ranch", "harvest", "plant", "water"):
+        tasks_cfg.pop(deprecated_key, None)
+
     enabled_tasks: List[str] = []
 
-    # 1. 随机 NPC 对话领礼
+    # 1. 全图 5 位居民 NPC 对话领礼（户外伙伴 + 5 栋居民小屋进门领礼）
     if selections.get("task_npc"):
         enabled_tasks.append("npc")
 
@@ -158,51 +179,40 @@ def build_runtime_config(base_cfg: Dict[str, Any], selections: Dict[str, Any]) -
     if selections.get("task_restaurant"):
         enabled_tasks.append("restaurant")
 
-    # 7. 农耕小推车自动巡航
+    # 7. 农耕小推车统一执行：农田（收菜/种菜/浇水/仙品绕行）+ 牧场（收获动物产物/自动补满饲料）
     protect_rare = bool(selections.get("protect_rare_crop", True))
-    if selections.get("task_cart"):
-        enabled_tasks.append("cart")
-        cart_cfg = tasks_cfg.setdefault("cart", {})
-        cart_cfg["avoid_centerpiece"] = protect_rare
-
-    # 8. 全农田巡田（按用户勾选的 收菜 / 种菜 / 浇水 任意组合精准执行）
     crop_h = bool(selections.get("do_crop_harvest"))
     crop_p = bool(selections.get("do_crop_plant"))
     crop_w = bool(selections.get("do_crop_water"))
-    if crop_h or crop_p or crop_w:
-        enabled_tasks.append("patrol_farm")
-        pf_cfg = tasks_cfg.setdefault("patrol_farm", {})
-        pf_cfg["do_harvest"] = crop_h
-        pf_cfg["do_plant"] = crop_p
-        pf_cfg["do_water"] = crop_w
-        if protect_rare:
-            existing_protect = pf_cfg.get("protect_templates") or ["protect_bawanghua"]
-            pf_cfg["protect_templates"] = list(existing_protect)
-        else:
-            pf_cfg["protect_templates"] = []
-
-    # 9. 牧场养殖（按用户勾选的 收获动物产物 / 饥饿补饲料 任意组合执行）
     ranch_h = bool(selections.get("do_ranch_harvest"))
     ranch_f = bool(selections.get("do_ranch_feed"))
-    if ranch_h or ranch_f:
-        enabled_tasks.append("ranch")
-        r_cfg = tasks_cfg.setdefault("ranch", {})
-        r_cfg["do_harvest"] = ranch_h
-        r_cfg["do_feed"] = ranch_f
 
-    # 10. 110米鱼塘自动钓鱼
+    if crop_h or crop_p or crop_w or ranch_h or ranch_f:
+        enabled_tasks.append("cart")
+        cart_cfg = tasks_cfg.setdefault("cart", {})
+        cart_cfg["do_crops"] = bool(crop_h or crop_p or crop_w)
+        cart_cfg["do_crop_harvest"] = crop_h
+        cart_cfg["do_crop_plant"] = crop_p
+        cart_cfg["do_crop_water"] = crop_w
+        cart_cfg["avoid_centerpiece"] = protect_rare
+        cart_cfg["do_ranch"] = bool(ranch_h or ranch_f)
+        cart_cfg["do_ranch_harvest"] = ranch_h
+        cart_cfg["do_ranch_feed"] = ranch_f
+        cart_cfg["do_fishing"] = False
+
+    # 8. 110米鱼塘自动钓鱼
     if selections.get("task_fishing"):
         enabled_tasks.append("fishing")
         f_cfg = tasks_cfg.setdefault("fishing", {})
         f_cfg["max_catches"] = max(1, int(selections.get("max_catches", 35)))
 
-    # 11. 神像每日自动祈福
+    # 9. 神像每日自动祈福
     if selections.get("task_bless"):
         enabled_tasks.append("bless")
         b_cfg = tasks_cfg.setdefault("bless", {})
         b_cfg["preferred_spirit"] = str(selections.get("preferred_spirit", "water"))
 
-    # 12. 奇迹农场自动收菜与卖菜（支持只勾收菜、只勾卖菜或同时勾选）
+    # 10. 奇迹农场自动收菜与卖菜（支持只勾收菜、只勾卖菜或同时勾选）
     mf_h = bool(selections.get("do_mf_harvest"))
     mf_s = bool(selections.get("do_mf_sell"))
     if mf_h or mf_s:
@@ -211,11 +221,11 @@ def build_runtime_config(base_cfg: Dict[str, Any], selections: Dict[str, Any]) -
         mf_cfg["do_harvest"] = mf_h
         mf_cfg["do_sell"] = mf_s
 
-    # 13. 仓库批量售卖
+    # 11. 仓库批量售卖
     if selections.get("task_sell"):
         enabled_tasks.append("sell")
 
-    # 13. 温泉泡澡喝茶始终放在整个流水线末尾，方便任务全部办完后在温泉挂机涨经验
+    # 12. 温泉泡澡喝茶始终放在整个流水线末尾，方便任务全部办完后在温泉挂机涨经验
     if selections.get("task_hotspring"):
         enabled_tasks.append("hotspring")
 
@@ -274,6 +284,10 @@ class DreamStarFarmGUI:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.bind("<F9>", lambda _e: self.start_execution())
         self.root.bind("<F10>", lambda _e: self.stop_execution())
+        # 启动时自动置顶唤醒一次，避免被其他窗口遮挡看不到界面
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(400, lambda: self.root.attributes("-topmost", False))
 
     def _setup_styles(self) -> None:
         style = ttk.Style(self.root)
@@ -327,7 +341,6 @@ class DreamStarFarmGUI:
             "do_mf_sell",
             "task_npc",
             "task_bless",
-            "task_cart",
             "task_hotspring",
             "task_sell",
             "loop_enabled",
@@ -424,10 +437,10 @@ class DreamStarFarmGUI:
 
         presets = [
             ("全选日常+奇迹", self._preset_full_daily),
-            ("仅农田收种浇", self._preset_crops_only),
+            ("仅小推车田+牧", self._preset_cart_combo),
+            ("仅小推车农田", self._preset_crops_only),
             ("仅奇迹农场", self._preset_miracle_only),
             ("仅餐厅+小屋", self._preset_indoors_only),
-            ("小推车套餐", self._preset_cart_combo),
             ("清空全不选", self._preset_clear_all),
         ]
         for idx, (label, callback) in enumerate(presets):
@@ -439,23 +452,23 @@ class DreamStarFarmGUI:
                 command=callback,
             ).grid(row=idx // 3, column=idx % 3, sticky="ew", padx=3, pady=2)
 
-        # 1. 农田作业卡片
-        crop_card = ttk.LabelFrame(left_col, text="【农田作业】支持只收菜 / 只种菜 / 只浇水或任意组合", style="Card.TLabelframe", padding=(12, 6))
+        # 1. 农田小推车作业卡片
+        crop_card = ttk.LabelFrame(left_col, text="【农田小推车作业】全程骑乘小推车执行（双遍斜率全覆盖无死角）", style="Card.TLabelframe", padding=(12, 6))
         crop_card.pack(fill=tk.X, pady=(0, 7))
         crop_card.columnconfigure(0, weight=1)
         crop_card.columnconfigure(1, weight=1)
-        ttk.Checkbutton(crop_card, text="自动收菜（全田成熟收获）", variable=self.bool_vars["do_crop_harvest"], style="Card.TCheckbutton").grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Checkbutton(crop_card, text="自动种菜（空地自动选种连播）", variable=self.bool_vars["do_crop_plant"], style="Card.TCheckbutton").grid(row=0, column=1, sticky="w", pady=2)
-        ttk.Checkbutton(crop_card, text="自动浇水（干涸地块水壶浇水）", variable=self.bool_vars["do_crop_water"], style="Card.TCheckbutton").grid(row=1, column=0, sticky="w", pady=2)
-        ttk.Checkbutton(crop_card, text="保护仙品巨花（跳过霸王吞吞花）", variable=self.bool_vars["protect_rare_crop"], style="Card.TCheckbutton").grid(row=1, column=1, sticky="w", pady=2)
+        ttk.Checkbutton(crop_card, text="小推车收菜（全田48格成熟收获）", variable=self.bool_vars["do_crop_harvest"], style="Card.TCheckbutton").grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Checkbutton(crop_card, text="小推车种菜（车上持种自动连播）", variable=self.bool_vars["do_crop_plant"], style="Card.TCheckbutton").grid(row=0, column=1, sticky="w", pady=2)
+        ttk.Checkbutton(crop_card, text="小推车浇水（干涸地块自动浇水）", variable=self.bool_vars["do_crop_water"], style="Card.TCheckbutton").grid(row=1, column=0, sticky="w", pady=2)
+        ttk.Checkbutton(crop_card, text="保护仙品巨花（绕开霸王吞吞花）", variable=self.bool_vars["protect_rare_crop"], style="Card.TCheckbutton").grid(row=1, column=1, sticky="w", pady=2)
 
-        # 2. 牧场、宠物与码头卡片
-        ranch_card = ttk.LabelFrame(left_col, text="【牧场养殖、宠物与码头宝箱】", style="Card.TLabelframe", padding=(12, 6))
+        # 2. 牧场小推车、宠物与码头卡片
+        ranch_card = ttk.LabelFrame(left_col, text="【牧场小推车养殖、宠物与码头宝箱】", style="Card.TLabelframe", padding=(12, 6))
         ranch_card.pack(fill=tk.X, pady=(0, 7))
         ranch_card.columnconfigure(0, weight=1)
         ranch_card.columnconfigure(1, weight=1)
-        ttk.Checkbutton(ranch_card, text="牧场收获动物产物（15格全扫）", variable=self.bool_vars["do_ranch_harvest"], style="Card.TCheckbutton").grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Checkbutton(ranch_card, text="牧场饥饿自动补满饲料", variable=self.bool_vars["do_ranch_feed"], style="Card.TCheckbutton").grid(row=0, column=1, sticky="w", pady=2)
+        ttk.Checkbutton(ranch_card, text="小推车收获动物产物（15格斜率全扫）", variable=self.bool_vars["do_ranch_harvest"], style="Card.TCheckbutton").grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Checkbutton(ranch_card, text="小推车自动补满饲料（双遍防漏喂）", variable=self.bool_vars["do_ranch_feed"], style="Card.TCheckbutton").grid(row=0, column=1, sticky="w", pady=2)
         ttk.Checkbutton(ranch_card, text="田牧中间宠物喂食（如小三花）", variable=self.bool_vars["task_pet"], style="Card.TCheckbutton").grid(row=1, column=0, sticky="w", pady=2)
         ttk.Checkbutton(ranch_card, text="牧场右码头领宝箱（弹射器直达）", variable=self.bool_vars["task_ranch_gift"], style="Card.TCheckbutton").grid(row=1, column=1, sticky="w", pady=2)
 
@@ -491,31 +504,25 @@ class DreamStarFarmGUI:
             style="Card.TCheckbutton",
         ).pack(anchor="w", pady=2)
 
-        # 5. 奇遇、祈福、小推车与温泉卡片
-        extra_card = ttk.LabelFrame(left_col, text="【奇遇领礼、祈福、小推车与温泉挂机】", style="Card.TLabelframe", padding=(12, 6))
+        # 6. 奇遇、祈福与温泉卡片
+        extra_card = ttk.LabelFrame(left_col, text="【5位NPC礼物全收、祈福与温泉挂机】", style="Card.TLabelframe", padding=(12, 6))
         extra_card.pack(fill=tk.X)
         extra_card.columnconfigure(0, weight=1)
         extra_card.columnconfigure(1, weight=1)
-        ttk.Checkbutton(extra_card, text="全图随机 NPC 领礼（礼物盒/...气泡）", variable=self.bool_vars["task_npc"], style="Card.TCheckbutton").grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Checkbutton(extra_card, text="全图 5 位 NPC 领礼（含居民小屋进屋全收）", variable=self.bool_vars["task_npc"], style="Card.TCheckbutton").grid(row=0, column=0, sticky="w", pady=2)
         ttk.Checkbutton(extra_card, text="神像每日自动祈福", variable=self.bool_vars["task_bless"], style="Card.TCheckbutton").grid(row=0, column=1, sticky="w", pady=2)
-        ttk.Checkbutton(
-            extra_card,
-            text="农耕小推车巡航（推车收种浇喂 + 鱼塘边静止钓鱼）",
-            variable=self.bool_vars["task_cart"],
-            style="Card.TCheckbutton",
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=2)
         ttk.Checkbutton(
             extra_card,
             text="完工后弹射飞往深处温泉坐下泡澡 + 按 Q 喝茶领 24% 经验增益",
             variable=self.bool_vars["task_hotspring"],
             style="Card.TCheckbutton",
-        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=2)
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=2)
         ttk.Checkbutton(
             extra_card,
             text="仓库自动批量售卖（谨慎勾选，防止误卖未锁定的餐厅/加工器原料）",
             variable=self.bool_vars["task_sell"],
             style="Card.TCheckbutton",
-        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=2)
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=2)
 
         # ---------- 右侧：参数设置 + 启停控制 + 实时日志 ----------
         right_col = tk.Frame(body, bg="#F4F6FA")
@@ -741,9 +748,8 @@ class DreamStarFarmGUI:
             ("task_cabin", "小屋6机"),
             ("do_mf_harvest", "奇迹收菜"),
             ("do_mf_sell", "奇迹卖菜"),
-            ("task_npc", "随机NPC"),
+            ("task_npc", "5位NPC领礼"),
             ("task_bless", "祈福"),
-            ("task_cart", "小推车"),
             ("task_hotspring", "泡温泉"),
             ("task_sell", "售卖"),
         ]
@@ -800,7 +806,15 @@ class DreamStarFarmGUI:
 
     def _preset_cart_combo(self) -> None:
         self.bool_vars["protect_rare_crop"].set(True)
-        self._set_all_tasks(["task_npc", "task_pet", "task_aquarium", "task_ranch_gift", "task_cart", "task_hotspring"])
+        self._set_all_tasks(
+            [
+                "do_crop_harvest",
+                "do_crop_plant",
+                "do_crop_water",
+                "do_ranch_harvest",
+                "do_ranch_feed",
+            ]
+        )
 
     def _preset_clear_all(self) -> None:
         self._set_all_tasks([])

@@ -1,35 +1,44 @@
 """农场小屋（大西瓜屋）室内 6 台加工机器全自动收料与续投任务（CabinProcessorTask）。
 
-实机验证完整闭环机制：
-1. 进小屋：从中心木桥 R 复位 -> 沿农田西侧外道抵达大西瓜屋粉色门口 (`left 2.55s -> up 5.90s -> left 1.60s -> up 1.40s`)，
-   识别右侧原子图标 E 按钮 (`btn_enter_cabin_e`) 点击进入『农场小屋』室内（等待约 4.4s 星形转场）；
-2. 巡检全部 6 台加工器：
-   - 室内按 R 复位到小屋内门口 -> 向前走 (`up 1.35s`) 越过门口金桔盆栽与地灯；
-   - 向左依次访问左侧 3 台加工器（#3 -> #2 -> #1）；
-   - 再次按 R 复位到小屋内门口 -> 向前走 (`up 1.35s`) -> 向右依次访问右侧 3 台加工器（#4 -> #5 -> #6）；
-3. 单台机器状态机：
-   - 若识别到右下角收获篮 (`action_harvest`) -> 点击收取加工成品（+150），等待 1.05s 状态刷新为『空闲/空设备』；
-   - 若机器空闲且右下角已自动预持上一轮配方礼盒（存在 `cancel_hold` 蓝色取消钮）-> 直接二次点击主按钮一键续投 75 份原料！
-   - 若机器为空设备且未预持配方（显示 `action_plant_list` 清单钮）-> 打开加工列表点选首个亮黄可加工配方并点击主按钮启动加工；
-4. 安全出门回农场：取消手持 -> 室内 R 复位 -> 向下踏上出门脚垫 (`down 1.35s`) -> 等待转场加载回农场并复位至中心木桥。
+实机标定完整闭环机制：
+1. 进小屋：从中心木桥 R 复位 -> 沿农田西侧外道抵达大西瓜屋粉色门口 (`left 2.55s -> up 5.90s -> left 1.25s -> up 1.55s`)，
+   识别右下角开门主按钮 (`action_enter_door`) 点击进入『农场小屋』室内（自动兼容户外藏品未拾取确认弹窗）；
+2. 逐台确定性复位巡检全部 6 台加工器（消除链式走位累积碰撞误差）：
+   - 实机标定小屋前排横向无遮挡走廊位于 `up 1.30s`（恰好穿过门口金桔盆栽且位于黄色地灯阵列前方）；
+   - 每次均从室内 `R` 原点出发 -> `up 1.30s` -> 横移对应秒数 (`0.38s / 0.76s / 1.18s`) -> `down 0.28s` 正对机器触发区：
+     * 左侧 3 台：`#1 左内 (left 0.38s)`、`#2 左中 (left 0.76s)`、`#3 左外贴墙 (left 1.18s)`
+     * 右侧 3 台：`#4 右内 (right 0.38s)`、`#5 右中 (right 0.76s)`、`#6 右外贴墙 (right 1.18s)`
+3. 单台机器完整状态机：
+   - 加工完毕 (`action_harvest`) -> 点击收取成品 -> 等待状态刷新；
+   - 自动预持配方 (`cancel_hold`) -> 单击主按钮一键续投；若该配方原料不足仍为空设备则取消手持并打开列表选新原料；
+   - 空闲未持配方 (`action_plant_list`) -> 打开加工面板点选首个亮黄色【选择】可用配方并投料；
+   - 单台处理完毕后主动清理残留手持 (`cancel_held_item`)，防止跨机器串配方；
+4. 安全出门回农场：室内 R 复位 -> 向下踏上出门脚垫 (`down 1.35s`) -> 返回农场中心木桥。
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from typing import TYPE_CHECKING
-
-import numpy as np
+from typing import TYPE_CHECKING, List, Tuple
 
 from core.vision import ROI
-from .base import BaseFarmTask
-from .patrol_farm import _action_button_roi, _has_white_info_card, _is_yellow_button
+from .base import BaseFarmTask, _action_button_roi, _has_white_info_card, _is_yellow_button
 
 if TYPE_CHECKING:
     from core.bot import FarmBot
 
 logger = logging.getLogger(__name__)
+
+# 实机标定的 6 台加工器独立复位偏移：(机器编号, 横移方向, 横移秒数)
+CABIN_MACHINE_SPOTS: List[Tuple[int, str, float]] = [
+    (1, "left", 0.38),
+    (2, "left", 0.76),
+    (3, "left", 1.18),
+    (4, "right", 0.38),
+    (5, "right", 0.76),
+    (6, "right", 1.18),
+]
 
 
 class CabinProcessorTask(BaseFarmTask):
@@ -54,39 +63,23 @@ class CabinProcessorTask(BaseFarmTask):
             actions += 1
 
         try:
-            # 实测小屋 6 台加工器布局：左右各 3 台（前排 2 台黑色加工器正面朝屋里 + 后排 1 台底座加工器紧贴花墙）
-            # 1. 巡检左侧 3 台加工机器 (#1 前内左, #2 前外左, #3 后左花墙旁)
-            bot.trigger_r_reset()
-            bot.move("up", 1.55)
-            # #1 前排内侧左机器（正面朝上，向下贴近正面触发）
-            bot.move("left", 0.58)
-            bot.move("down", 0.42)
-            actions += self._handle_machine(bot, 1, do_harvest, do_reload, edge_th)
-            # #2 前排外侧左机器（退回过道再向左贴花墙，向下贴近正面触发）
-            bot.move("up", 0.45)
-            bot.move("left", 0.72)
-            bot.move("down", 0.42)
-            actions += self._handle_machine(bot, 2, do_harvest, do_reload, edge_th)
-            # #3 后排左侧底座加工器（从前排外侧向上走近后排机器）
-            bot.move("up", 0.65)
-            bot.move("right", 0.28)
-            actions += self._handle_machine(bot, 3, do_harvest, do_reload, edge_th)
+            if not navigate:
+                return self._handle_machine(bot, 1, do_harvest, do_reload, edge_th)
 
-            # 2. 巡检右侧 3 台加工机器 (#4 前内右, #5 前外右, #6 后右花墙旁)
-            bot.trigger_r_reset()
-            bot.move("up", 1.55)
-            # #4 前排内侧右机器
-            bot.move("right", 0.58)
-            bot.move("down", 0.42)
-            actions += self._handle_machine(bot, 4, do_harvest, do_reload, edge_th)
-            # #5 前排外侧右机器
-            bot.move("up", 0.45)
-            bot.move("right", 0.72)
-            bot.move("down", 0.42)
-            actions += self._handle_machine(bot, 5, do_harvest, do_reload, edge_th)
-            # #6 后排右侧花墙底座加工器
-            bot.move("up", 0.65)
-            actions += self._handle_machine(bot, 6, do_harvest, do_reload, edge_th)
+            corridor_up = float(self.cfg.get("corridor_up_sec", 1.30))
+            face_down = float(self.cfg.get("face_down_sec", 0.28))
+
+            for machine_idx, side_dir, side_sec in CABIN_MACHINE_SPOTS:
+                if bot.should_stop:
+                    break
+                bot.close_modals(max_attempts=2)
+                bot.cancel_held_item()
+                bot.trigger_r_reset()
+                bot.move("up", corridor_up)
+                bot.move(side_dir, side_sec)
+                bot.move("down", face_down)
+                time.sleep(0.28)
+                actions += self._handle_machine(bot, machine_idx, do_harvest, do_reload, edge_th)
         finally:
             if navigate:
                 bot.exit_interior_room(room_name="农场小屋")
@@ -94,7 +87,7 @@ class CabinProcessorTask(BaseFarmTask):
         return actions
 
     def _navigate_and_enter_cabin(self, bot: "FarmBot") -> bool:
-        """从中心木桥出发抵达大西瓜屋粉色门阶，识别进门按钮 (action_enter_door) 或自动转场进入室内，并兼容『藏品未拾取确定离开』弹窗。"""
+        """从中心木桥出发抵达大西瓜屋粉色门阶，点击开门按钮进入室内，自动兼容藏品未拾取确认弹窗。"""
         logger.info("复位至中心桥原点并前往西北侧【农场小屋】大门...")
         bot.reset_to_origin(cancel_hold=True)
         bot.move("left", 2.55)
@@ -126,7 +119,6 @@ class CabinProcessorTask(BaseFarmTask):
             logger.info("已自动踏入【农场小屋】室内！")
             return True
 
-        # 查找右下角开门进入主按钮 (action_enter_door，切勿按 E 避免触发屋外图鉴/奖励)
         for direction, dur in ((None, 0.0), ("right", 0.35), ("up", 0.40), ("left", 0.55)):
             if direction is not None:
                 bot.move(direction, dur)
@@ -165,7 +157,7 @@ class CabinProcessorTask(BaseFarmTask):
         do_reload: bool,
         edge_th: float,
     ) -> int:
-        """处理当前面前的单台加工机器：收成品 -> 续投原料。"""
+        """处理当前面前的单台加工机器：收成品 -> 续投原料 -> 清理手持。"""
         screen = bot.screenshot()
         h, w = screen.shape[:2]
         act_roi = _action_button_roi(screen)
@@ -185,54 +177,68 @@ class CabinProcessorTask(BaseFarmTask):
                 harvested = True
                 if bot.dry_run:
                     return actions
-                time.sleep(1.05)
+                time.sleep(1.15)
                 screen = bot.screenshot()
 
         # 2. 若机器处于空设备/空闲状态，续投原料启动下一批加工
         if do_reload and not bot.dry_run:
             has_card = _has_white_info_card(screen)
             if harvested or has_card:
-                # 情况 A：已自动手持上一轮加工配方（右上角出现蓝色取消钮 cancel_hold），单击主按钮即可直接投料！
+                reloaded = False
+                # 情况 A：刚收获完后自动预持上一轮加工配方（出现 cancel_hold），单击主按钮直接续投
                 if bot.vision.find_one(screen, "cancel_hold", threshold=0.72, roi=cancel_roi) is not None:
-                    # 仅当主按钮不再是收获菜篮子（确认为空闲待投料机器）时投料
                     still_harvest = bot.vision.find_one(
                         screen, "action_harvest", threshold=edge_th + 0.05, roi=act_roi, edge=True
                     )
                     if still_harvest is None:
-                        logger.info("[小屋加工器 #%d] 已预持加工配方，单击主按钮一键续投原料！", machine_idx)
+                        logger.info("[小屋加工器 #%d] 已预持上一轮配方，单击主按钮一键续投原料！", machine_idx)
                         bot.tap_point(int(w * 0.90), int(h * 0.87), label=f"加工器#{machine_idx}续投")
                         actions += 1
-                        time.sleep(0.55)
-                else:
-                    # 情况 B：未持配方且当前为空闲机器（显示打开列表图标 action_plant_list），打开列表选首个可加工项
+                        time.sleep(0.65)
+                        bot.cancel_held_item()
+                        screen = bot.screenshot()
+                        # 若上一轮配方原料耗尽，取消手持后主按钮仍会显示 action_plant_list，自动走下方兜底选新原料
+                        if bot.vision.find_one(screen, "action_plant_list", threshold=edge_th, roi=act_roi, edge=True) is None:
+                            reloaded = True
+
+                # 情况 B：空闲空设备（显示打开列表图标 action_plant_list），打开加工面板点选首个可用原料
+                if not reloaded:
                     list_btn = bot.vision.find_one(
                         screen, "action_plant_list", threshold=edge_th, roi=act_roi, edge=True
                     )
                     if list_btn is not None:
-                        logger.info("[小屋加工器 #%d] 打开加工列表选择原料配方...", machine_idx)
+                        logger.info("[小屋加工器 #%d] 检测到空闲加工器，打开列表选择可用原料配方...", machine_idx)
                         bot.tap_match(list_btn, wait_after=False)
                         time.sleep(0.85)
-                        actions += self._select_first_processable_item(bot)
-                        bot.tap_point(int(w * 0.90), int(h * 0.87), label=f"加工器#{machine_idx}投料")
-                        actions += 1
-                        time.sleep(0.55)
+                        sel_cnt = self._select_first_processable_item(bot)
+                        if sel_cnt > 0:
+                            actions += sel_cnt
+                            bot.tap_point(int(w * 0.90), int(h * 0.87), label=f"加工器#{machine_idx}投料")
+                            actions += 1
+                            time.sleep(0.60)
+                    else:
+                        logger.info("[小屋加工器 #%d] 当前正在加工中，无需操作。", machine_idx)
+            else:
+                logger.warning("[小屋加工器 #%d] 未检测到机器信息卡，尝试向前半步复核...", machine_idx)
 
+        if not bot.dry_run:
+            bot.cancel_held_item()
         return actions
 
     def _select_first_processable_item(self, bot: "FarmBot") -> int:
-        """在加工选择面板中点选首个可加工原料并点击黄色【选择】按钮。"""
+        """在加工选择面板中点选首个可加工原料并点击亮黄色【选择】按钮。"""
         scr = bot.screenshot()
         h, w = scr.shape[:2]
         confirm_roi: ROI = (int(w * 0.65), int(h * 0.72), w, int(h * 0.90))
-        for ry in (0.42, 0.59):
+        for ry in (0.36, 0.52, 0.66):
             for rx in (0.70, 0.79, 0.88):
                 bot.tap_point(int(w * rx), int(h * ry), label="候选加工配方")
-                time.sleep(0.45)
+                time.sleep(0.42)
                 cur = bot.screenshot()
                 confirm = bot.vision.find_one(cur, "plant_confirm", threshold=0.75, roi=confirm_roi)
                 if confirm is not None and _is_yellow_button(cur, confirm):
                     bot.tap_match(confirm, wait_after=False)
-                    time.sleep(0.5)
+                    time.sleep(0.50)
                     return 2
         bot.close_modals()
         return 0

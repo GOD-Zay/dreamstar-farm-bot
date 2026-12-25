@@ -31,11 +31,10 @@ loop:
   interval_sec: 180
   max_rounds: 0
 
-# 默认启用的全农场 12 步深度巡检流水线
-# 全部可选任务 (17个):
+# 默认启用的全农场 11 步深度巡检流水线
+# 全部可选任务 (12个，农田收菜/种菜/浇水与牧场收产物/补满饲料已统一由小推车 cart 执行):
 #   npc | pet | aquarium | ranch_gift | cabin | restaurant | cart |
-#   patrol_farm | ranch | fishing | bless | miracle_farm | hotspring | sell | harvest | plant | water
-# 提示：若希望全程用小推车极速巡航替代步行巡田/牧场/钓鱼，可将 patrol_farm/ranch/fishing 替换为 cart
+#   fishing | bless | miracle_farm | hotspring | sell
 enabled_tasks:
   - npc
   - pet
@@ -43,8 +42,7 @@ enabled_tasks:
   - ranch_gift
   - cabin
   - restaurant
-  - patrol_farm
-  - ranch
+  - cart
   - fishing
   - bless
   - miracle_farm
@@ -52,11 +50,12 @@ enabled_tasks:
 
 # 各任务精细参数
 tasks:
-  # 1. 全图不固定位置 NPC 寻路对话领奖（头顶礼物盒 / '...' 三点气泡 + 随行伙伴礼物）
+  # 1. 全图 5 位居民 NPC 礼物全收集（户外随行伙伴 + 过竹拱桥 5 栋居民小屋屋顶礼物雷达进屋领礼 + 户外访客）
   npc:
     navigate_from_origin: true
     max_companion_talks: 5
     patrol_spawn_hubs: true
+    visit_resident_cottages: true
 
   # 2. 田地与牧场中间的宠物小屋自动喂食
   pet:
@@ -73,12 +72,14 @@ tasks:
     use_launcher: true
     talk_dock_npc: true
 
-  # 5. 农场小屋（大西瓜屋）室内全部 6 台加工机器自动收成品与续投原料（自动进门与出门）
+  # 5. 农场小屋（大西瓜屋）室内全部 6 台加工机器逐台独立复位收成品与续投原料
   cabin:
     navigate_from_origin: true
     do_harvest: true
     do_reload: true
-    edge_threshold: 0.40
+    corridor_up_sec: 1.30
+    face_down_sec: 0.28
+    edge_threshold: 0.36
 
   # 6. 星宝餐厅室内全自动经营（进门收离店金币 + 检查食谱 + 开始经营/补充食材 + 自动出门）
   restaurant:
@@ -87,42 +88,22 @@ tasks:
     auto_supplement_ingredients: true
     edge_threshold: 0.38
 
-  # 7. 农耕小推车全自动作业（可选启用：python main.py --platform pc --tasks cart）
+  # 7. 农耕小推车统一农田（收菜/种菜/浇水）与牧场（收获动物产物/自动补满饲料）双遍斜率全覆盖作业
   cart:
     do_crops: true
-    do_ranch: true
-    do_fishing: true
-    # 开启仙品中心绕行保护，防止小推车碰触收割东区中央珍稀巨花（如霸王吞吞花）
+    do_crop_harvest: true
+    do_crop_plant: true
+    do_crop_water: true
+    # 开启仙品中心绕行保护，防止小推车碰触收割东区珍稀巨花（如霸王吞吞花）
     avoid_centerpiece: true
     seed_template: seed_huoyunxin
+    do_ranch: true
+    do_ranch_harvest: true
+    do_ranch_feed: true
+    do_fishing: false
     stationary_fish_sec: 25.0
 
-  # 8. 全农田智能巡田（收菜 -> 确认空地 -> 种菜 -> 确认干涸 -> 浇水闭环）
-  patrol_farm:
-    # 巡田模式: calibrated_sweep(基于R复位全田双向切片) | snake(简单蛇形) | spot(仅原地)
-    patrol_mode: calibrated_sweep
-    do_harvest: true
-    do_plant: true
-    do_water: true
-    seed_template: seed_huoyunxin
-    protect_templates:
-      - protect_bawanghua
-    edge_threshold: 0.42
-    w_slices: [1.95, 2.45, 2.95, 3.45, 3.95, 4.45, 4.95, 5.45, 5.95, 6.40]
-    a_steps: 15
-    a_step_sec: 0.36
-
-  # 9. 牧场全区域 15 格动物自动收获与饥饿补粮
-  ranch:
-    navigate_from_origin: true
-    do_harvest: true
-    do_feed: true
-    edge_threshold: 0.42
-    w_slices: [1.75, 2.45, 3.15, 3.85, 4.55, 5.25, 5.80]
-    d_steps: 7
-    d_step_sec: 0.42
-
-  # 10. 110米鱼塘全自动钓鱼（自动抛竿 + 金黄咬钩高频检测秒收）
+  # 8. 110米鱼塘全自动钓鱼（自动抛竿 + 金黄咬钩高频检测秒收）
   fishing:
     navigate_from_origin: true
     max_catches: 35
@@ -130,13 +111,13 @@ tasks:
     post_catch_cooldown_sec: 5.4
     edge_threshold: 0.42
 
-  # 11. 神像每日自动祈福
+  # 9. 神像每日自动祈福
   bless:
     navigate_from_origin: true
     # 可选精灵: water(水精灵·伊芙) | merchant(精灵商人·星巴达) | cloud(云精灵·伦克)
     preferred_spirit: water
 
-  # 12. 奇迹农场自动收菜与卖菜（从起始点向右进入传送门 -> 小旋风一键收全图 + 田间自动采摘巡收 -> 果实仓库批量出售 -> 传送回星宝农场）
+  # 10. 奇迹农场自动收菜与卖菜（从起始点向右进入传送门 -> 小旋风一键收全图 + 田间自动采摘巡收 -> 果实仓库批量出售 -> 传送回星宝农场）
   miracle_farm:
     navigate_from_origin: true
     do_harvest: true
@@ -145,7 +126,7 @@ tasks:
     patrol_rows: 3
     edge_threshold: 0.36
 
-  # 13. 农场深处牛奶/香料温泉坐下泡澡涨经验（默认弹射器直飞 + 自动按Q喝茶拿24%加成，循环等待期间保持坐姿持续泡澡）
+  # 11. 农场深处牛奶/香料温泉坐下泡澡涨经验（默认弹射器直飞 + 自动按Q喝茶拿24%加成，循环等待期间保持坐姿持续泡澡）
   hotspring:
     navigate_from_origin: true
     use_launcher: true
@@ -154,26 +135,11 @@ tasks:
     stay_seated_after_task: true
     edge_threshold: 0.38
 
-  # 13. 仓库自动批量售卖（默认未放入自动流水线，防止误卖加工器/餐厅所需原料，可按需开启）
+  # 12. 仓库自动批量售卖（默认未放入自动流水线，防止误卖加工器/餐厅所需原料，可按需开启）
   sell:
     categories:
       - crops
     confirm_sell: true
-
-  # 独立单步任务参数
-  harvest:
-    prefer_one_click: true
-    max_clicks_per_round: 25
-    dismiss_popup: true
-
-  plant:
-    prefer_one_click: true
-    max_clicks_per_round: 25
-    seed_template: seed_huoyunxin
-
-  water:
-    prefer_one_click: true
-    max_clicks_per_round: 25
 
 # ==================== 四大平台驱动配置 ====================
 drivers:

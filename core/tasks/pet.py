@@ -12,8 +12,7 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
-from .base import BaseFarmTask
-from .patrol_farm import _action_button_roi, _info_card_roi
+from .base import BaseFarmTask, _action_button_roi, _info_card_roi
 
 if TYPE_CHECKING:
     from core.bot import FarmBot
