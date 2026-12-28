@@ -195,6 +195,8 @@ def build_runtime_config(base_cfg: Dict[str, Any], selections: Dict[str, Any]) -
         cart_cfg["do_crop_plant"] = crop_p
         cart_cfg["do_crop_water"] = crop_w
         cart_cfg["avoid_centerpiece"] = protect_rare
+        cart_cfg["self_check"] = bool(cart_cfg.get("self_check", True))
+        cart_cfg["max_self_check_rounds"] = int(cart_cfg.get("max_self_check_rounds", 3))
         cart_cfg["do_ranch"] = bool(ranch_h or ranch_f)
         cart_cfg["do_ranch_harvest"] = ranch_h
         cart_cfg["do_ranch_feed"] = ranch_f
@@ -453,7 +455,7 @@ class DreamStarFarmGUI:
             ).grid(row=idx // 3, column=idx % 3, sticky="ew", padx=3, pady=2)
 
         # 1. 农田小推车作业卡片
-        crop_card = ttk.LabelFrame(left_col, text="【农田小推车作业】全程骑乘小推车执行（双遍斜率全覆盖无死角）", style="Card.TLabelframe", padding=(12, 6))
+        crop_card = ttk.LabelFrame(left_col, text="【农田小推车作业】单遍逐格驻留办妥 + 完工三视角视觉自检补漏", style="Card.TLabelframe", padding=(12, 6))
         crop_card.pack(fill=tk.X, pady=(0, 7))
         crop_card.columnconfigure(0, weight=1)
         crop_card.columnconfigure(1, weight=1)

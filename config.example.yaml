@@ -88,7 +88,7 @@ tasks:
     auto_supplement_ingredients: true
     edge_threshold: 0.38
 
-  # 7. 农耕小推车统一农田（收菜/种菜/浇水）与牧场（收获动物产物/自动补满饲料）双遍斜率全覆盖作业
+  # 7. 农耕小推车统一农田（单遍逐格驻留 + 完工三视角视觉自检补漏）与牧场全覆盖作业
   cart:
     do_crops: true
     do_crop_harvest: true
@@ -96,6 +96,9 @@ tasks:
     do_crop_water: true
     # 开启仙品中心绕行保护，防止小推车碰触收割东区珍稀巨花（如霸王吞吞花）
     avoid_centerpiece: true
+    # 开启完工三视角视觉自检与定点回访补漏闭环（确保 0 漏收、0 空地、0 缺水）
+    self_check: true
+    max_self_check_rounds: 3
     seed_template: seed_huoyunxin
     do_ranch: true
     do_ranch_harvest: true

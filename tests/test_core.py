@@ -15,6 +15,7 @@ from core.config import load_config
 from core.gui import build_runtime_config, extract_selections_from_config
 from core.tasks import TASK_REGISTRY
 from core.tasks.base import _is_yellow_button
+from core.tasks.cart import FarmCartTask
 from core.vision import MatchResult, VisionEngine, imwrite_unicode
 from drivers import (
     AndroidADBDriver,
@@ -360,6 +361,79 @@ class TestDreamStarFarmBot(unittest.TestCase):
             bot.request_stop()
             self.assertTrue(bot.should_stop)
             self.assertEqual(bot.run_once(), {})
+
+    def test_cart_single_pass_plot_card_dwell_and_visual_self_check(self) -> None:
+        """验证农田单格状态卡分类（空地/干涸/已浇水/仙品保护）及完工视觉自检霸王吞吞花过滤。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tpl_root = Path(tmp) / "templates"
+            platform_dir = tpl_root / "mock"
+
+            p_protect = make_pattern(61, size=(90, 32))
+            p_basket = make_pattern(62, size=(36, 36))
+            p_water = make_pattern(63, size=(36, 36))
+            imwrite_unicode(platform_dir / "protect_bawanghua.png", p_protect)
+            imwrite_unicode(platform_dir / "bubble_crop_harvest.png", p_basket)
+            imwrite_unicode(platform_dir / "bubble_crop_water.png", p_water)
+
+            vision = VisionEngine(template_dir=tpl_root, platform="mock", threshold=0.80)
+            base_frame = np.full((939, 1616, 3), 25, dtype=np.uint8)
+            bot = FarmBot(driver=MockDriver(base_frame), vision=vision, config={"dry_run": True})
+            cart = FarmCartTask({})
+
+            # 1. 无白卡 -> none
+            self.assertEqual(cart._classify_plot_card(bot, base_frame), "none")
+
+            # 2. 短白卡 (4级农田空地: 上半部全白，下半部 y=0.375..0.408 为暗色背景) -> empty
+            empty_frame = base_frame.copy()
+            empty_frame[190:330, 20:170] = 240
+            self.assertEqual(cart._classify_plot_card(bot, empty_frame), "empty")
+
+            # 3. 长白卡但水条为灰底 (干涸/待收获) -> pending
+            dry_frame = base_frame.copy()
+            dry_frame[190:390, 20:170] = 240
+            dry_frame[324:336, 66:126] = (175, 180, 182)
+            self.assertEqual(cart._classify_plot_card(bot, dry_frame), "pending")
+
+            # 4. 长白卡且水条为天蓝色 -> watered (100% 完工态)
+            watered_frame = dry_frame.copy()
+            watered_frame[324:336, 66:126] = (242, 188, 105)
+            self.assertEqual(cart._classify_plot_card(bot, watered_frame), "watered")
+
+            # 5. 贴上霸王吞吞花标签 -> protected
+            prot_frame = watered_frame.copy()
+            paste(prot_frame, p_protect, (40, 210))
+            self.assertEqual(cart._classify_plot_card(bot, prot_frame, avoid_centerpiece=True), "protected")
+
+            # 6. 视觉自检：深绯红花头上的霸王吞吞花菜篮与深蓝鱼塘水面伪水壶应被排除，普通泥土地块气泡应被精准检出
+            inspect_frame = base_frame.copy()
+            paste(inspect_frame, p_basket, (500, 220))
+            inspect_frame[252:305, 480:555] = (30, 35, 185)
+            paste(inspect_frame, p_water, (820, 210))
+            inspect_frame[250:315, 790:875] = (210, 120, 40)
+            self.assertIsNone(
+                cart._find_farm_visual_defect(bot, inspect_frame, do_harvest=True, do_water=True, avoid_centerpiece=True)
+            )
+            c_normal = paste(inspect_frame, p_basket, (340, 240))
+            defect = cart._find_farm_visual_defect(
+                bot, inspect_frame, do_harvest=True, do_water=True, avoid_centerpiece=True
+            )
+            self.assertIsNotNone(defect)
+            assert defect is not None
+            self.assertEqual((defect.x, defect.y), c_normal)
+
+            # 7. 桥头全景 5×8 透视单应性矩阵自检：无气泡空地暖褐泥土应能直接定位出 (row, col)
+            bridge_frame = np.full((939, 1616, 3), (150, 95, 85), dtype=np.uint8)  # 默认全湿紫蓝土 (B>R)
+            H, _ = cart._bridge_farm_homography(1616, 939)
+            # 将 (Row 6, Col 4) 填充为未种植/未浇水暖褐干土 BGR=(105, 118, 138)
+            quad_6_4 = cv2.perspectiveTransform(
+                np.float32([[[3.1, 5.1], [3.9, 5.1], [3.9, 5.9], [3.1, 5.9]]]), H
+            )[0].astype(np.int32)
+            cv2.fillConvexPoly(bridge_frame, quad_6_4, (105, 118, 138))
+            bridge_defects = cart._detect_bridge_farm_defects(
+                bot, bridge_frame, do_harvest=True, do_plant=True, do_water=True, avoid_centerpiece=True
+            )
+            detected_coords = {(r, c) for r, c, _ in bridge_defects}
+            self.assertIn((6, 4), detected_coords)
 
 
 if __name__ == "__main__":
