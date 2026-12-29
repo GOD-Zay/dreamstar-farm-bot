@@ -181,9 +181,12 @@ def build_runtime_config(base_cfg: Dict[str, Any], selections: Dict[str, Any]) -
     if selections.get("task_cabin"):
         enabled_tasks.append("cabin")
 
-    # 6. 星宝餐厅室内经营补食材
+    # 6. 星宝餐厅室内经营补食材、接待贵宾与继续接受新预约
     if selections.get("task_restaurant"):
         enabled_tasks.append("restaurant")
+        r_cfg = tasks_cfg.setdefault("restaurant", {})
+        r_cfg["auto_receive_guests"] = bool(r_cfg.get("auto_receive_guests", True))
+        r_cfg["auto_invite_new_guests"] = bool(r_cfg.get("auto_invite_new_guests", True))
 
     # 7. 农耕小推车统一执行：农田（收菜/种菜/浇水/仙品绕行）+ 牧场（收获动物产物/自动补满饲料）
     protect_rare = bool(selections.get("protect_rare_crop", True))
@@ -208,11 +211,12 @@ def build_runtime_config(base_cfg: Dict[str, Any], selections: Dict[str, Any]) -
         cart_cfg["do_ranch_feed"] = ranch_f
         cart_cfg["do_fishing"] = False
 
-    # 8. 110米鱼塘自动钓鱼
+    # 8. 110米鱼塘自动钓鱼与钓空自动撒饵
     if selections.get("task_fishing"):
         enabled_tasks.append("fishing")
         f_cfg = tasks_cfg.setdefault("fishing", {})
         f_cfg["max_catches"] = max(1, int(selections.get("max_catches", 35)))
+        f_cfg["auto_scatter_bait"] = bool(f_cfg.get("auto_scatter_bait", True))
 
     # 9. 神像每日自动祈福
     if selections.get("task_bless"):
@@ -486,7 +490,7 @@ class DreamStarFarmGUI:
         aqua_card.pack(fill=tk.X, pady=(0, 7))
         aqua_card.columnconfigure(0, weight=1)
         aqua_card.columnconfigure(1, weight=1)
-        ttk.Checkbutton(aqua_card, text="110米鱼塘自动钓鱼（咬钩秒提竿）", variable=self.bool_vars["task_fishing"], style="Card.TCheckbutton").grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Checkbutton(aqua_card, text="110米鱼塘自动钓鱼（咬钩秒提竿 + 钓空自动撒饵）", variable=self.bool_vars["task_fishing"], style="Card.TCheckbutton").grid(row=0, column=0, sticky="w", pady=2)
         ttk.Checkbutton(aqua_card, text="钓鱼台左侧水族箱收集储蓄金币", variable=self.bool_vars["task_aquarium"], style="Card.TCheckbutton").grid(row=0, column=1, sticky="w", pady=2)
 
         # 4. 奇迹农场收菜与卖菜卡片
@@ -502,7 +506,7 @@ class DreamStarFarmGUI:
         indoor_card.pack(fill=tk.X, pady=(0, 7))
         ttk.Checkbutton(
             indoor_card,
-            text="星宝餐厅室内经营（进店收离店金币 + 检查食谱 + 开始经营/补满食材 + 自动接待红毯贵宾 + 出门）",
+            text="星宝餐厅室内经营（收金币 + 补满食材 + 自动接待红毯贵宾 + 接待后继续接受新嘉宾预约 + 出门）",
             variable=self.bool_vars["task_restaurant"],
             style="Card.TCheckbutton",
         ).pack(anchor="w", pady=2)

@@ -439,8 +439,8 @@ class TestDreamStarFarmBot(unittest.TestCase):
             detected_coords = {(r, c) for r, c, _ in bridge_defects}
             self.assertIn((6, 4), detected_coords)
 
-    def test_restaurant_vip_guest_reception_bar_detection(self) -> None:
-        """验证星宝餐厅红毯贵宾『可被其他人邀请』珊瑚红倒计时条与已接待『等位中...』状态区分。"""
+    def test_restaurant_vip_guest_reception_and_new_booking_invitation(self) -> None:
+        """验证星宝餐厅红毯贵宾珊瑚红倒计时条区分，以及接待后自动点击亮黄色【接受预约】邀请新嘉宾闭环。"""
         from core.tasks.restaurant import RestaurantTask
 
         seated_card = np.full((939, 1616, 3), 235, dtype=np.uint8)
@@ -449,6 +449,106 @@ class TestDreamStarFarmBot(unittest.TestCase):
         uninvited_card = seated_card.copy()
         uninvited_card[325:336, 55:145] = (75, 85, 225)  # BGR 珊瑚红倒计时条
         self.assertTrue(RestaurantTask._has_uninvited_guest_bar(uninvited_card))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tpl_root = Path(tmp) / "templates"
+            platform_dir = tpl_root / "mock"
+
+            p_accept = make_pattern(71, size=(106, 40))
+            p_accept[:, :] = (90, 210, 238)  # 亮黄色【接受预约】按钮
+            cv2.rectangle(p_accept, (3, 3), (102, 36), (40, 120, 160), 2)
+            p_wh = make_pattern(72, size=(60, 65))
+            imwrite_unicode(platform_dir / "btn_rest_accept_booking.png", p_accept)
+            imwrite_unicode(platform_dir / "btn_warehouse.png", p_wh)
+
+            # 构造含两档可接预约单的面板画面，同时贴上主界面仓库图标模拟接单后自动回到 HUD
+            booking_frame = np.full((939, 1616, 3), 40, dtype=np.uint8)
+            paste(booking_frame, p_wh, (1525, 130))
+            c_fast = paste(booking_frame, p_accept, (1450, 290))
+            c_high = paste(booking_frame, p_accept, (1450, 612))
+
+            vision = VisionEngine(template_dir=tpl_root, platform="mock", threshold=0.80)
+            drv_high = MockDriver(booking_frame)
+            bot_high = FarmBot(
+                driver=drv_high,
+                vision=vision,
+                config={"dry_run": False, "action_delay_sec": 0.01, "jitter_sec": 0.0, "tap_jitter_px": 0},
+            )
+            task = RestaurantTask({"booking_preference": "highest"})
+            self.assertEqual(task._accept_new_vip_bookings(bot_high, preference="highest"), 1)
+            self.assertIn(c_high, drv_high.taps)
+
+            drv_fast = MockDriver(booking_frame)
+            bot_fast = FarmBot(
+                driver=drv_fast,
+                vision=vision,
+                config={"dry_run": False, "action_delay_sec": 0.01, "jitter_sec": 0.0, "tap_jitter_px": 0},
+            )
+            self.assertEqual(task._accept_new_vip_bookings(bot_fast, preference="fastest"), 1)
+            self.assertIn(c_fast, drv_fast.taps)
+
+    def test_fishing_pond_card_three_states_and_empty_auto_scatter_bait(self) -> None:
+        """验证鱼塘左上角状态卡三态识别（空塘 / 成熟倒计时防重撒 / 可钓）与空塘自动选饵撒饵闭环。"""
+        from core.tasks.fishing import FishingTask
+
+        base = np.full((939, 1616, 3), 35, dtype=np.uint8)
+        self.assertEqual(FishingTask._classify_pond_card(base), "none")
+
+        # 1. 0/32 空鱼塘：短白卡 + 中部天蓝水面菱形 + 下半部无白底
+        empty_pond = base.copy()
+        empty_pond[185:325, 25:165] = 240
+        empty_pond[245:305, 45:145] = (235, 175, 95)
+        self.assertEqual(FishingTask._classify_pond_card(empty_pond), "empty")
+
+        # 2. 已撒饵等待成熟期：长白卡 + 下方亮黄色清理扫帚按钮（必须跳过重复撒饵）
+        maturing_pond = base.copy()
+        maturing_pond[185:370, 25:165] = 240
+        maturing_pond[372:408, 62:140] = (65, 205, 238)
+        self.assertEqual(FishingTask._classify_pond_card(maturing_pond), "maturing")
+
+        # 3. 成熟可钓态：长白卡 + 无黄色扫帚按钮
+        fishable_pond = base.copy()
+        fishable_pond[185:370, 25:165] = 240
+        self.assertEqual(FishingTask._classify_pond_card(fishable_pond), "fishable_or_other")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tpl_root = Path(tmp) / "templates"
+            platform_dir = tpl_root / "mock"
+
+            p_bait_panel = make_pattern(81, size=(88, 88))
+            p_select = make_pattern(82, size=(160, 46))
+            p_select[:, :] = (75, 212, 240)
+            cv2.rectangle(p_select, (3, 3), (156, 42), (45, 130, 170), 2)
+            p_cancel = make_pattern(83, size=(40, 40))
+
+            imwrite_unicode(platform_dir / "action_fish_bait_panel.png", p_bait_panel)
+            imwrite_unicode(platform_dir / "plant_confirm.png", p_select)
+            imwrite_unicode(platform_dir / "cancel_hold.png", p_cancel)
+
+            vision = VisionEngine(template_dir=tpl_root, platform="mock", threshold=0.80)
+            fish_task = FishingTask({"auto_scatter_bait": True})
+
+            # 处于 maturing 成熟等待期时，严禁重复触发撒饵
+            mat_drv = MockDriver(maturing_pond)
+            mat_bot = FarmBot(driver=mat_drv, vision=vision, config={"dry_run": False})
+            self.assertEqual(fish_task._auto_scatter_bait(mat_bot, edge_th=0.35), 0)
+            self.assertEqual(mat_drv.taps, [])
+
+            # 处于 empty 空鱼塘时，自动完成打开面板 -> 选择鱼饵 -> 投撒鱼饵
+            scatter_frame = empty_pond.copy()
+            c_panel = paste(scatter_frame, p_bait_panel, (1410, 772))
+            c_sel = paste(scatter_frame, p_select, (1220, 735))
+            paste(scatter_frame, p_cancel, (1500, 706))
+
+            sc_drv = MockDriver(scatter_frame)
+            sc_bot = FarmBot(
+                driver=sc_drv,
+                vision=vision,
+                config={"dry_run": False, "action_delay_sec": 0.01, "jitter_sec": 0.0, "tap_jitter_px": 0},
+            )
+            self.assertEqual(fish_task._auto_scatter_bait(sc_bot, edge_th=0.35), 1)
+            self.assertIn(c_panel, sc_drv.taps)
+            self.assertIn(c_sel, sc_drv.taps)
 
 
 if __name__ == "__main__":

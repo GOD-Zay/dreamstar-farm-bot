@@ -81,12 +81,15 @@ tasks:
     face_down_sec: 0.40
     edge_threshold: 0.36
 
-  # 6. 星宝餐厅室内全自动经营（进门收离店金币 + 检查食谱 + 开始经营/补充食材 + 自动接待红毯排队贵宾 + 自动出门）
+  # 6. 星宝餐厅室内全自动经营（进门收离店金币 + 检查食谱 + 开始经营/补充食材 + 自动接待红毯排队贵宾 + 接待后自动接受新嘉宾预约 + 自动出门）
   restaurant:
     navigate_from_origin: true
     auto_fill_recipes: true
     auto_supplement_ingredients: true
     auto_receive_guests: true
+    auto_invite_new_guests: true
+    # 预约单偏好档位: highest(最高单次收益32h) | 16h | 8h(均衡高时薪) | fastest(最快1h到访)
+    booking_preference: highest
     edge_threshold: 0.33
 
   # 7. 农耕小推车统一农田（单遍逐格驻留 + 完工三视角视觉自检补漏）与牧场全覆盖作业
@@ -107,12 +110,15 @@ tasks:
     do_fishing: false
     stationary_fish_sec: 25.0
 
-  # 8. 110米鱼塘全自动钓鱼（自动抛竿 + 金黄咬钩高频检测秒收）
+  # 8. 110米鱼塘全自动钓鱼（自动抛竿 + 金黄咬钩高频检测秒收 + 0/32钓空后自动选饵撒饵）
   fishing:
     navigate_from_origin: true
     max_catches: 35
-    bite_timeout_sec: 12.5
-    post_catch_cooldown_sec: 5.4
+    bite_timeout_sec: 13.5
+    post_catch_cooldown_sec: 8.2
+    auto_scatter_bait: true
+    # 撒饵槽位: 0(保持当前面板已选鱼饵) | 1..4(指定第1~4档鱼饵)
+    bait_slot: 0
     edge_threshold: 0.40
 
   # 9. 神像每日自动祈福

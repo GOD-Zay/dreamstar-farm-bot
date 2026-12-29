@@ -15,7 +15,10 @@
    - 确认餐厅处于【营业中】后，室内按 R 复位至入口红毯右端，沿红毯向左逐位巡检排队的皇冠贵宾；
    - 识别右下角迎宾鞠躬 `Q` 按钮 (`btn_receive_guest_q`) 与左上角贵宾卡橙红倒计时条（区分『可被邀请』与『等位中...』），
      逐一按 `Q` 邀请全部排队贵宾落座用餐并秒领高额邀请金币；
-5. 安全出门回农场：室内 R 复位到门口 -> 向下走出门垫 (`down 1.35s`)，
+5. 接待后自动继续邀请新嘉宾预约（`auto_invite_new_guests: true`）：
+   - 接待完红毯排队贵宾后，在入口红毯点击右下角手机预约主按钮打开『预约』面板；
+   - 自动识别『预约单 / 已预约』双标签状态，若当前无准备中的预约团，按配置档位（默认最高收益档）点击亮黄色【接受预约】(`btn_rest_accept_booking`)，确保下一批皇冠贵宾源源不断到访；
+6. 安全出门回农场：室内 R 复位到门口 -> 向下走出门垫 (`down 1.35s`)，
    自动处理『场景内还有藏品未拾取，确定要离开吗？』确认框，等待转场加载完成后复位至农场中心木桥。
 """
 
@@ -40,13 +43,15 @@ class RestaurantTask(BaseFarmTask):
     """星宝餐厅进店收币、食谱检查、补满食材/开始经营、自动接待红毯贵宾与出门闭环任务。"""
 
     name = "restaurant"
-    display_name = "星宝餐厅室内经营（收币/补食材/接待贵宾/出门）"
+    display_name = "星宝餐厅室内经营（收币/补食材/接待贵宾/新预约/出门）"
 
     def run(self, bot: "FarmBot") -> int:
         navigate = bool(self.cfg.get("navigate_from_origin", True))
         auto_supplement = bool(self.cfg.get("auto_supplement_ingredients", True))
         auto_fill_recipes = bool(self.cfg.get("auto_fill_recipes", True))
         auto_receive_guests = bool(self.cfg.get("auto_receive_guests", True))
+        auto_invite_new_guests = bool(self.cfg.get("auto_invite_new_guests", True))
+        booking_preference = str(self.cfg.get("booking_preference", "highest")).lower()
         edge_th = float(self.cfg.get("edge_threshold", 0.33))
 
         actions = 0
@@ -93,6 +98,10 @@ class RestaurantTask(BaseFarmTask):
             # 4. 在餐厅【营业中】状态下，自动沿入口红毯接待全部排队皇冠贵宾
             if auto_receive_guests:
                 actions += self._receive_vip_guests(bot)
+
+            # 5. 接待完红毯贵宾后，打开『预约』面板继续接受新的嘉宾预约单
+            if auto_invite_new_guests:
+                actions += self._accept_new_vip_bookings(bot, preference=booking_preference)
         finally:
             if navigate:
                 bot.exit_interior_room(room_name="星宝餐厅")
@@ -314,3 +323,83 @@ class RestaurantTask(BaseFarmTask):
         else:
             logger.info("[星宝餐厅 · 接待客人] 当前红毯暂无待接待的新贵宾。")
         return invited
+
+    def _accept_new_vip_bookings(self, bot: "FarmBot", preference: str = "highest") -> int:
+        """在入口红毯打开『预约』面板，若当前无准备中的贵宾团则自动点击【接受预约】邀请新嘉宾到访。"""
+        if bot.dry_run:
+            logger.info("[模拟运行 DRY-RUN] 计划打开星宝餐厅『预约单』自动接受新嘉宾预约。")
+            return 1
+
+        logger.info("[星宝餐厅 · 嘉宾预约] 复位至入口红毯打开『预约』面板检查可接预约单...")
+        bot.trigger_r_reset()
+        bot.move("left", 0.45)
+        time.sleep(0.35)
+
+        scr0 = bot.screenshot()
+        h, w = scr0.shape[:2]
+        bot.tap_point(int(w * 0.90), int(h * 0.87), label="打开贵宾预约面板")
+        time.sleep(0.95)
+
+        booking_roi: ROI = (int(w * 0.80), int(h * 0.23), int(w * 0.99), int(h * 0.82))
+        confirm_roi: ROI = (int(w * 0.35), int(h * 0.45), int(w * 0.72), int(h * 0.75))
+        booked = 0
+
+        for round_idx in range(4):
+            if bot.should_stop:
+                break
+            scr = bot.screenshot()
+            matches = bot.vision.find_all(
+                scr, "btn_rest_accept_booking", threshold=0.78, roi=booking_roi
+            )
+            yellow_btns = [m for m in matches if _is_yellow_button(scr, m)]
+
+            # 若已有预约准备中，面板默认停在『已预约』页签；首轮额外切一次左侧『预约单』页签确认是否还有空闲预约槽位
+            if not yellow_btns and round_idx == 0:
+                bot.tap_point(int(w * 0.768), int(h * 0.210), label="切换预约单页签")
+                time.sleep(0.65)
+                scr = bot.screenshot()
+                matches = bot.vision.find_all(
+                    scr, "btn_rest_accept_booking", threshold=0.78, roi=booking_roi
+                )
+                yellow_btns = [m for m in matches if _is_yellow_button(scr, m)]
+
+            if not yellow_btns:
+                if booked == 0:
+                    logger.info("[星宝餐厅 · 嘉宾预约] 当前已有贵宾预约团准备中（暂无空闲新预约槽位）。")
+                break
+
+            yellow_btns.sort(key=lambda m: m.y)
+            if preference in ("fastest", "1h"):
+                target_btn = yellow_btns[0]
+            elif preference in ("balanced", "8h"):
+                target_btn = yellow_btns[min(1, len(yellow_btns) - 1)]
+            elif preference == "16h":
+                target_btn = yellow_btns[min(2, len(yellow_btns) - 1)]
+            else:
+                target_btn = yellow_btns[-1]
+
+            logger.info(
+                "[星宝餐厅 · 嘉宾预约] 识别到 %d 个可接预约档位，点击【接受预约】(y=%d, 置信度=%.2f, 策略=%s)！",
+                len(yellow_btns),
+                target_btn.y,
+                target_btn.score,
+                preference,
+            )
+            bot.tap_match(target_btn, wait_after=False)
+            booked += 1
+            time.sleep(0.85)
+
+            scr_after = bot.screenshot()
+            c_btn = bot.vision.find_one(scr_after, "popup_confirm", threshold=0.74, roi=confirm_roi)
+            if c_btn is not None and _is_yellow_button(scr_after, c_btn):
+                bot.tap_match(c_btn, wait_after=False)
+                time.sleep(0.75)
+
+            # 接单成功后游戏会自动关闭预约弹窗回到主界面 HUD
+            if bot.is_main_hud_visible():
+                break
+
+        bot.close_modals()
+        if booked > 0:
+            logger.info("[星宝餐厅 · 嘉宾预约] 成功接受 %d 单新贵宾预约，等待准备完成后即可在红毯接待！", booked)
+        return booked

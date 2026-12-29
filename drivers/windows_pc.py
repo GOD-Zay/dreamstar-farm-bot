@@ -439,7 +439,10 @@ class WindowsPCDriver(DeviceDriver):
                     user32.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lparam)
                     time.sleep(0.035)
                     user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lparam)
-                    time.sleep(0.020)
+                    time.sleep(0.015)
+                    neutral_lparam = ((12 & 0xFFFF) << 16) | (12 & 0xFFFF)
+                    user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, neutral_lparam)
+                    time.sleep(0.010)
                 finally:
                     user32.SetCursorPos(old_pt.x, old_pt.y)
                 return
