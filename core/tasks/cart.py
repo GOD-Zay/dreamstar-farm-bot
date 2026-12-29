@@ -4,7 +4,7 @@
 1. 农田 40 格（5 列 × 8 行）等轴菱形精确单格步进矩阵（WeGame PC 实机像素级标定）：
    - 农田共 5 列（东->西 Cols 1..5）× 8 行（南->北 Rows 1..8）= 40 块农田（仙品巨花如霸王吞吞花位于东区 Col 2, Rows 2..3 保护区）；
    - 从桥前上车点踏入东前角首格 `(Row 1, Col 1)` 中心：`left 1.60s + up 0.42s`；
-   - 横向西移 1 列 (`Δcol = +1`)：`left 0.94s + up 0.15s`；横向东移 1 列 (`Δcol = -1`)：`right 0.94s + down 0.15s`；
+   - 横向西移 1 列 (`Δcol = +1`)：`left 0.89s + up 0.15s`；横向东移 1 列 (`Δcol = -1`)：`right 0.89s + down 0.15s`；
    - 纵向北进 1 行 (`Δrow = +1`)：`up 0.67s + right 0.21s`；纵向南退 1 行 (`Δrow = -1`)：`down 0.67s + left 0.21s`；
 2. 单遍逐格驻留状态机（不用走三遍，每块地驻留一次办完「收菜 -> 种菜 -> 浇水」全部事务）：
    - 东区单遍直线路线（避免连续横切累积漂移）：`(1,1) -> (1,2) -> 退回(1,1) -> 沿 Col 1 直上 (2,1)..(8,1) -> 西移至 (8,2) -> 沿 Col 2 南下至 (4,2)`（精准停在仙品保护区北侧）；
@@ -44,7 +44,7 @@ FARM_COLS = 5
 FARM_ROWS = 8
 MOUNT_TO_R1C1_LEFT_SEC = 1.60
 MOUNT_TO_R1C1_UP_SEC = 0.42
-COL_STEP_LEFT_SEC = 0.94
+COL_STEP_LEFT_SEC = 0.89
 COL_STEP_UP_SEC = 0.15
 ROW_STEP_UP_SEC = 0.67
 ROW_STEP_RIGHT_SEC = 0.21
@@ -126,6 +126,8 @@ class FarmCartTask(BaseFarmTask):
                     ranch_passes,
                 )
                 actions += self._run_ranch_sweep(bot=bot, passes=ranch_passes)
+                if self_check_enabled and do_ranch_harvest and not bot.should_stop:
+                    actions += self._self_inspect_and_remediate_ranch(bot=bot)
 
             # ==================== 三、可选鱼塘岸边驻车垂钓 ====================
             if do_fishing and fish_wait_sec > 0 and not bot.should_stop:
@@ -257,6 +259,14 @@ class FarmCartTask(BaseFarmTask):
         for col in (3, 4, 5):
             if bot.should_stop:
                 return actions, unconfirmed
+            if col == 5:
+                if not self._mount_cart(bot, cancel_hold_first=False):
+                    return actions, unconfirmed
+                actions += 1
+                self._prepare_cart_seed(bot, do_plant=do_plant, seed_tpl=seed_tpl)
+                self._step_from_mount_to_r1_c1(bot)
+                self._step_col_west(bot, 4)
+
             going_north = (col % 2 == 1)  # Col 3: 1->8, Col 4: 8->1, Col 5: 1->8
             rows_order = list(range(1, FARM_ROWS + 1)) if going_north else list(range(FARM_ROWS, 0, -1))
             for idx, row in enumerate(rows_order):
@@ -273,7 +283,7 @@ class FarmCartTask(BaseFarmTask):
                         self._step_row_north(bot, 1)
                     else:
                         self._step_row_south(bot, 1)
-            if col < FARM_COLS:
+            if col == 3:
                 self._step_col_west(bot, 1)
 
         return actions, unconfirmed
@@ -338,30 +348,32 @@ class FarmCartTask(BaseFarmTask):
         seed_tpl: str,
         avoid_centerpiece: bool = True,
         max_wait_sec: float = 3.80,
+        settle_first: bool = True,
     ) -> Tuple[bool, int]:
         """在当前农田格 `(row, col)` 上先稳车刷新信息卡，再智能驻留直至收菜/种菜/浇水全部完成。"""
         if bot.dry_run:
             return True, 1
 
-        # 关键防漏：踏入新格后先稳车 0.28s，等待成熟作物触发收割爆炸以及左上角白卡从上一格切换为当前格
-        time.sleep(PLOT_ENTRY_SETTLE_SEC)
+        if settle_first:
+            time.sleep(PLOT_ENTRY_SETTLE_SEC)
         start_t = time.monotonic()
         scr = bot.screenshot()
         state = self._classify_plot_card(bot, scr, avoid_centerpiece)
 
         if state == "none":
             r, c = coord
-            if r >= FARM_ROWS:
-                bot.move("down", 0.32, wait_after=False)
-                bot.move("left", 0.10, wait_after=True)
+            if r >= FARM_ROWS - 1:
+                bot.move("down", 0.30, wait_after=False)
+                bot.move("left", 0.09, wait_after=True)
             elif r <= 1 and c > 1:
                 bot.move("up", 0.30, wait_after=False)
                 bot.move("right", 0.09, wait_after=True)
             elif c >= FARM_COLS:
-                bot.move("right", 0.28, wait_after=False)
-                bot.move("down", 0.05, wait_after=True)
+                # 最西列优先沿列向回退，避免向右横移跨入已完工的第 4 列产生误判
+                bot.move("down", 0.22, wait_after=False)
+                bot.move("right", 0.14, wait_after=True)
             elif c == 1:
-                bot.move("left", 0.28, wait_after=False)
+                bot.move("left", 0.26, wait_after=False)
                 bot.move("up", 0.05, wait_after=True)
             else:
                 bot.move("up", 0.22, wait_after=True)
@@ -613,16 +625,17 @@ class FarmCartTask(BaseFarmTask):
             seed_tpl=seed_tpl,
             avoid_centerpiece=avoid_centerpiece,
             max_wait_sec=4.0,
+            settle_first=False,
         )
         return "watered", max(1, cnt)
 
-    def _glide_half_row(self, bot: "FarmBot", going_north: bool) -> None:
+    def _glide_half_row(self, bot: "FarmBot", going_north: bool, right_scale: float = 1.0) -> None:
         if going_north:
             bot.move("up", HALF_ROW_UP_SEC, wait_after=False)
-            bot.move("right", HALF_ROW_RIGHT_SEC, wait_after=False)
+            bot.move("right", HALF_ROW_RIGHT_SEC * right_scale, wait_after=False)
         else:
             bot.move("down", HALF_ROW_UP_SEC, wait_after=False)
-            bot.move("left", HALF_ROW_RIGHT_SEC, wait_after=False)
+            bot.move("left", HALF_ROW_RIGHT_SEC * right_scale, wait_after=False)
         time.sleep(0.08)
 
     def _audit_all_columns_by_plot_card(
@@ -666,9 +679,10 @@ class FarmCartTask(BaseFarmTask):
                 bot, (approx_r, 1), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
             )
             fixed_plots += cnt
-            # 超过 14 个半步且已触及北边界外 (none)，立即退回半步稳居 (8,1)
-            if step_idx >= 14 and last_state == "none":
+            # 一旦已深入列内 (step_idx >= 6) 且触及北边界外沙地 (none)，立即退回半步稳居最北格，绝不多走防越界漂移
+            if step_idx >= 6 and last_state == "none":
                 self._glide_half_row(bot, going_north=False)
+                last_state = "watered"
                 break
         if last_state == "none":
             self._glide_half_row(bot, going_north=False)
@@ -716,6 +730,14 @@ class FarmCartTask(BaseFarmTask):
         for col in (3, 4, 5):
             if bot.should_stop:
                 return fixed_plots
+            # 第 5 列（最西外沿列）独立 R 复位直达 (1,5) 中心北上，彻底消除第 3/4 列往返累积漂移
+            if col == 5:
+                if not self._mount_cart(bot, cancel_hold_first=False):
+                    return fixed_plots
+                self._prepare_cart_seed(bot, do_plant=do_plant, seed_tpl=seed_tpl)
+                self._step_from_mount_to_r1_c1(bot)
+                self._step_col_west(bot, 4)
+
             going_north = (col % 2 == 1)
             start_r = 1 if going_north else FARM_ROWS
             st0, cnt0 = self._check_and_fix_card_on_glide(
@@ -730,10 +752,11 @@ class FarmCartTask(BaseFarmTask):
                 fixed_plots += cnt_fix
 
             last_st = "watered"
+            r_scale = 0.92 if col == FARM_COLS else 1.0
             for step_idx in range(1, 17):
                 if bot.should_stop:
                     return fixed_plots
-                self._glide_half_row(bot, going_north=going_north)
+                self._glide_half_row(bot, going_north=going_north, right_scale=r_scale)
                 approx_r = (
                     min(FARM_ROWS, 1 + (step_idx + 1) // 2)
                     if going_north
@@ -743,13 +766,14 @@ class FarmCartTask(BaseFarmTask):
                     bot, (approx_r, col), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
                 )
                 fixed_plots += cnt
-                if step_idx >= 14 and last_st == "none":
-                    self._glide_half_row(bot, going_north=(not going_north))
+                if step_idx >= 6 and last_st == "none":
+                    self._glide_half_row(bot, going_north=(not going_north), right_scale=r_scale)
+                    last_st = "watered"
                     break
             if last_st == "none":
-                self._glide_half_row(bot, going_north=(not going_north))
+                self._glide_half_row(bot, going_north=(not going_north), right_scale=r_scale)
 
-            if col < FARM_COLS and not bot.should_stop:
+            if col == 3 and not bot.should_stop:
                 self._step_col_west(bot, 1)
 
         return fixed_plots
@@ -1009,38 +1033,87 @@ class FarmCartTask(BaseFarmTask):
             if r > 1:
                 self._step_row_north(bot, r - 1)
 
-    # ==================== 牧场 15 格斜率标定轨迹 ====================
+    # ==================== 牧场 15 格斜率标定轨迹 + 完工桥头菜篮自检补漏 ====================
     def _run_ranch_sweep(self, bot: "FarmBot", passes: int = 2) -> int:
-        """独立 R 复位上车，沿牧场 22° 右偏斜率完整纵扫左/中/右全部 3 列共 15 个动物栖架。"""
+        """独立 R 复位上车，沿牧场 22° 右偏斜率完整纵扫左/中/右全部 3 列共 15 个动物栖架（含第 5 排最北侧猫头鹰栖架）。"""
         if not self._mount_cart(bot, cancel_hold_first=True):
             logger.warning("未能挂载农耕小推车，中止牧场推车巡航。")
             return 0
 
         actions = 1
         bot.move("right", 1.55)
-        bot.move("up", 0.15)
+        bot.move("up", 0.18)
 
-        self._drive_rows_north(bot, steps=3, up_per_step=1.18, right_per_step=0.40)
+        # 牧场每列共 5 排动物栖架（4 个完整行间距 steps=4），直抵北端竹篱笆第 5 排猫头鹰树
+        self._drive_rows_north(bot, steps=4, up_per_step=1.18, right_per_step=0.40)
         bot.move("right", 0.92)
         bot.move("down", 0.24)
-        self._drive_rows_south(bot, steps=3, down_per_step=1.18, left_per_step=0.40)
+        self._drive_rows_south(bot, steps=4, down_per_step=1.18, left_per_step=0.40)
         bot.move("right", 0.92)
         bot.move("down", 0.24)
-        self._drive_rows_north(bot, steps=3, up_per_step=1.18, right_per_step=0.40)
+        self._drive_rows_north(bot, steps=4, up_per_step=1.18, right_per_step=0.40)
         actions += 1
 
         if passes >= 2 and not bot.should_stop:
             if not bot.dry_run:
                 time.sleep(1.35)
             logger.info("[小推车·牧场] 执行第 2 遍反向补饲料与掉落物拾取复扫...")
-            self._drive_rows_south(bot, steps=3, down_per_step=1.18, left_per_step=0.40)
+            self._drive_rows_south(bot, steps=4, down_per_step=1.18, left_per_step=0.40)
             bot.move("left", 0.92)
             bot.move("up", 0.24)
-            self._drive_rows_north(bot, steps=3, up_per_step=1.18, right_per_step=0.40)
+            self._drive_rows_north(bot, steps=4, up_per_step=1.18, right_per_step=0.40)
             bot.move("left", 0.92)
             bot.move("up", 0.24)
-            self._drive_rows_south(bot, steps=3, down_per_step=1.18, left_per_step=0.40)
+            self._drive_rows_south(bot, steps=4, down_per_step=1.18, left_per_step=0.40)
             actions += 1
+
+        return actions
+
+    def _self_inspect_and_remediate_ranch(self, bot: "FarmBot", max_rounds: int = 2) -> int:
+        """牧场完工桥头全景自检：回中心桥扫描牧场视野是否仍有残留菜篮气泡，若有则按列定点出车直冲北端补收。"""
+        if bot.dry_run:
+            return 0
+        actions = 0
+        for r_idx in range(1, max_rounds + 1):
+            if bot.should_stop:
+                break
+            self._dismount_cart(bot)
+            bot.reset_to_origin(cancel_hold=False)
+            time.sleep(0.45)
+
+            scr = bot.screenshot()
+            h, w = scr.shape[:2]
+            ranch_roi: ROI = (int(w * 0.62), int(h * 0.16), int(w * 0.99), int(h * 0.64))
+            baskets = bot.vision.find_all(
+                scr, "bubble_crop_harvest", threshold=0.76, max_count=15, roi=ranch_roi
+            )
+            if not baskets:
+                logger.info("[牧场自检通过 ✔] 桥头全景复核确认：牧场 15 格动物产物 0 漏收！")
+                break
+
+            # 按气泡水平坐标映射牧场左(Col 1) / 中(Col 2) / 右(Col 3) 列去重补扫
+            cols_needed = sorted(
+                {1 if b.x < int(w * 0.75) else (2 if b.x < int(w * 0.85) else 3) for b in baskets}
+            )
+            logger.info(
+                "[牧场自检 · 第 %d/%d 轮] 检出 %d 处牧场未收菜篮 (对应列 %s)，立即定点出车补扫...",
+                r_idx,
+                max_rounds,
+                len(baskets),
+                cols_needed,
+            )
+            for r_col in cols_needed:
+                if bot.should_stop or not self._mount_cart(bot, cancel_hold_first=True):
+                    break
+                bot.move("right", 1.55)
+                bot.move("up", 0.18)
+                for _ in range(r_col - 1):
+                    bot.move("right", 0.92)
+                    bot.move("down", 0.24)
+                self._drive_rows_north(bot, steps=4, up_per_step=1.20, right_per_step=0.41)
+                time.sleep(1.20)
+                self._drive_rows_south(bot, steps=2, down_per_step=1.18, left_per_step=0.40)
+                actions += 1
 
         return actions
 
@@ -1075,7 +1148,7 @@ class FarmCartTask(BaseFarmTask):
         scr = bot.screenshot()
         h, w = scr.shape[:2]
         cancel_roi: ROI = (int(w * 0.85), int(h * 0.65), w, int(h * 0.88))
-        if bot.vision.find_one(scr, "cancel_hold", threshold=0.72, roi=cancel_roi) is not None:
+        if bot.vision.find_one(scr, "cancel_hold", threshold=0.78, roi=cancel_roi) is not None:
             return 0
 
         logger.info("[小推车] 在车上打开养殖列表装备作物种子: %s", seed_tpl)

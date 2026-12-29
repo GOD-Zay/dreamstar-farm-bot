@@ -32,10 +32,10 @@ logger = logging.getLogger(__name__)
 
 # 实机标定的 6 台加工器独立复位偏移：(机器编号, 横移方向, 横移秒数)
 CABIN_MACHINE_SPOTS: List[Tuple[int, str, float]] = [
-    (1, "left", 0.38),
-    (2, "left", 0.76),
+    (1, "left", 0.48),
+    (2, "left", 0.78),
     (3, "left", 1.18),
-    (4, "right", 0.38),
+    (4, "right", 0.46),
     (5, "right", 0.76),
     (6, "right", 1.18),
 ]
@@ -67,7 +67,7 @@ class CabinProcessorTask(BaseFarmTask):
                 return self._handle_machine(bot, 1, do_harvest, do_reload, edge_th)
 
             corridor_up = float(self.cfg.get("corridor_up_sec", 1.30))
-            face_down = float(self.cfg.get("face_down_sec", 0.28))
+            face_down = max(0.38, float(self.cfg.get("face_down_sec", 0.40)))
 
             for machine_idx, side_dir, side_sec in CABIN_MACHINE_SPOTS:
                 if bot.should_stop:
@@ -159,6 +159,11 @@ class CabinProcessorTask(BaseFarmTask):
     ) -> int:
         """处理当前面前的单台加工机器：收成品 -> 续投原料 -> 清理手持。"""
         screen = bot.screenshot()
+        if not bot.dry_run and not _has_white_info_card(screen):
+            # 若初次停步距离机器前沿差半步未弹白卡，自动向前微贴 0.18s 复核，确保 6 台机器 100% 识别
+            bot.move("down", 0.18)
+            time.sleep(0.25)
+            screen = bot.screenshot()
         h, w = screen.shape[:2]
         act_roi = _action_button_roi(screen)
         cancel_roi: ROI = (int(w * 0.85), int(h * 0.65), w, int(h * 0.88))

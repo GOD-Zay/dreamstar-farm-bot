@@ -43,8 +43,8 @@ class FishingTask(BaseFarmTask):
 
     def run(self, bot: "FarmBot") -> int:
         max_catches = int(self.cfg.get("max_catches", 35))
-        bite_timeout_sec = float(self.cfg.get("bite_timeout_sec", 9.0))
-        edge_th = float(self.cfg.get("edge_threshold", 0.42))
+        bite_timeout_sec = float(self.cfg.get("bite_timeout_sec", 12.5))
+        edge_th = float(self.cfg.get("edge_threshold", 0.40))
         bite_th = float(self.cfg.get("bite_threshold", 0.58))
         cooldown_sec = float(self.cfg.get("post_catch_cooldown_sec", 5.4))
         navigate = bool(self.cfg.get("navigate_from_origin", True))
@@ -56,6 +56,16 @@ class FishingTask(BaseFarmTask):
             bot.move("up", 6.48)
             bot.move("right", 2.00)
             bot.sleep(0.45)
+            if not bot.dry_run:
+                # 在钓鱼台清除桥头被导航标遮挡而残留的种子袋/配方手持，防止把种子袋误判为鱼饵
+                bot.cancel_held_item()
+                # 若首点未出现鱼竿图标，微调靠近水沿探查可钓鱼点位
+                for d_dir, d_sec in (("up", 0.30), ("right", 0.50)):
+                    scr_chk = bot.screenshot()
+                    if bot.vision.find_one(scr_chk, "action_fish", threshold=edge_th, roi=_action_roi(scr_chk), edge=True) is not None:
+                        break
+                    bot.move(d_dir, d_sec)
+                    time.sleep(0.30)
 
         catches = 0
         consecutive_misses = 0
@@ -75,11 +85,11 @@ class FishingTask(BaseFarmTask):
 
             # 若刚刚做过移动（如防落水微退），首次点击会先举竿进入持饵准备态 (出现 cancel_hold)，需再单击一次才正式抛竿入水
             cur_scr = bot.screenshot()
-            if bot.vision.find_one(cur_scr, "cancel_hold", threshold=0.68, roi=_cancel_roi(cur_scr)) is None:
+            if bot.vision.find_one(cur_scr, "cancel_hold", threshold=0.76, roi=_cancel_roi(cur_scr)) is None:
                 bot.tap_point(tx, ty, label="举竿准备")
-                time.sleep(0.85)
+                time.sleep(1.10)
                 after_equip = bot.screenshot()
-                if bot.vision.find_one(after_equip, "cancel_hold", threshold=0.68, roi=_cancel_roi(after_equip)) is not None:
+                if bot.vision.find_one(after_equip, "cancel_hold", threshold=0.72, roi=_cancel_roi(after_equip)) is not None:
                     logger.info("[钓鱼 %d/%d] 已进入持饵准备态，单击正式抛竿...", attempt, max_catches)
                     bot.tap_point(tx, ty, label="抛竿")
                 else:
@@ -142,7 +152,7 @@ class FishingTask(BaseFarmTask):
                 return (fish_btn.x, fish_btn.y)
 
             cancel_btn = bot.vision.find_one(
-                screen, "cancel_hold", threshold=0.68, roi=_cancel_roi(screen)
+                screen, "cancel_hold", threshold=0.76, roi=_cancel_roi(screen)
             )
             if cancel_btn is not None:
                 return (int(w * 0.90), int(h * 0.87))

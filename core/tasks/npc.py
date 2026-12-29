@@ -68,6 +68,7 @@ class NpcGiftTask(BaseFarmTask):
         if patrol_spots and not bot.should_stop:
             hubs: List[Tuple[str, List[Tuple[str, float]]]] = [
                 ("桥前访客点(信箱旁)", [("up", 1.35), ("left", 0.78)]),
+                ("农田中部漫游居民点", [("up", 1.45), ("left", 2.85), ("up", 2.10)]),
                 ("西侧餐厅与面包铺广场", [("left", 2.55), ("up", 2.95), ("left", 2.45)]),
                 ("后方钓鱼台精灵点", [("left", 2.55), ("up", 6.48), ("right", 1.85)]),
             ]
@@ -108,6 +109,14 @@ class NpcGiftTask(BaseFarmTask):
             return 0
 
         actions = 1
+        # 先在温泉池落地处就近检查是否有正在池内泡澡的居民 NPC（如依可泡在池内带紫粉礼盒气泡）
+        time.sleep(0.35)
+        actions += self._talk_nearby_npcs(bot, max_rounds=3)
+        pool_scr = bot.screenshot()
+        pool_bubble = self._find_overhead_bubble(bot, pool_scr)
+        if pool_bubble is not None and abs(pool_bubble.x - pool_scr.shape[1] * 0.5) < pool_scr.shape[1] * 0.18:
+            actions += self._home_and_talk_visible_bubble(bot, max_chase_steps=2)
+
         # 从温泉池南口迈出池沿，站在温泉石阶与草地中央（远离右侧竹篱笆的『升级小屋 Q』抢占区）
         bot.move("down", 0.90)
         bot.move("right", 1.55)

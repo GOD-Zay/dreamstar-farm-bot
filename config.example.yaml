@@ -78,15 +78,16 @@ tasks:
     do_harvest: true
     do_reload: true
     corridor_up_sec: 1.30
-    face_down_sec: 0.28
+    face_down_sec: 0.40
     edge_threshold: 0.36
 
-  # 6. 星宝餐厅室内全自动经营（进门收离店金币 + 检查食谱 + 开始经营/补充食材 + 自动出门）
+  # 6. 星宝餐厅室内全自动经营（进门收离店金币 + 检查食谱 + 开始经营/补充食材 + 自动接待红毯排队贵宾 + 自动出门）
   restaurant:
     navigate_from_origin: true
     auto_fill_recipes: true
     auto_supplement_ingredients: true
-    edge_threshold: 0.38
+    auto_receive_guests: true
+    edge_threshold: 0.33
 
   # 7. 农耕小推车统一农田（单遍逐格驻留 + 完工三视角视觉自检补漏）与牧场全覆盖作业
   cart:
@@ -110,9 +111,9 @@ tasks:
   fishing:
     navigate_from_origin: true
     max_catches: 35
-    bite_timeout_sec: 8.5
+    bite_timeout_sec: 12.5
     post_catch_cooldown_sec: 5.4
-    edge_threshold: 0.42
+    edge_threshold: 0.40
 
   # 9. 神像每日自动祈福
   bless:

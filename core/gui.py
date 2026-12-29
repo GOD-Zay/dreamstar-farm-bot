@@ -502,7 +502,7 @@ class DreamStarFarmGUI:
         indoor_card.pack(fill=tk.X, pady=(0, 7))
         ttk.Checkbutton(
             indoor_card,
-            text="星宝餐厅室内经营（进店收离店金币 + 检查食谱 + 开始经营/补满食材 + 出门）",
+            text="星宝餐厅室内经营（进店收离店金币 + 检查食谱 + 开始经营/补满食材 + 自动接待红毯贵宾 + 出门）",
             variable=self.bool_vars["task_restaurant"],
             style="Card.TCheckbutton",
         ).pack(anchor="w", pady=2)

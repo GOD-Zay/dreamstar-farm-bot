@@ -439,6 +439,17 @@ class TestDreamStarFarmBot(unittest.TestCase):
             detected_coords = {(r, c) for r, c, _ in bridge_defects}
             self.assertIn((6, 4), detected_coords)
 
+    def test_restaurant_vip_guest_reception_bar_detection(self) -> None:
+        """验证星宝餐厅红毯贵宾『可被其他人邀请』珊瑚红倒计时条与已接待『等位中...』状态区分。"""
+        from core.tasks.restaurant import RestaurantTask
+
+        seated_card = np.full((939, 1616, 3), 235, dtype=np.uint8)
+        self.assertFalse(RestaurantTask._has_uninvited_guest_bar(seated_card))
+
+        uninvited_card = seated_card.copy()
+        uninvited_card[325:336, 55:145] = (75, 85, 225)  # BGR 珊瑚红倒计时条
+        self.assertTrue(RestaurantTask._has_uninvited_guest_bar(uninvited_card))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,17 +1,21 @@
-"""星宝餐厅室内全自动经营任务（RestaurantTask）。
+"""星宝餐厅室内全自动经营与贵宾接待任务（RestaurantTask）。
 
 实机验证完整闭环机制：
-1. 进餐厅：从中心木桥 R 复位 -> 沿西侧通道登上餐厅木露台，绕开门牌改名交互区，
-   精准踏上两根蓝门柱正中央的蓝色门垫 -> 识别右下角进门按钮 (action_enter_door) 点击进入餐厅室内；
+1. 进餐厅：从中心木桥 R 复位 -> 沿西侧通道拾级登上弧形木楼梯与斜向木露台，绕开门牌改名交互区，
+   精准踏上两根蓝门柱正中央的蓝色门垫 -> 识别右下角进门按钮 (`action_enter_door`) 点击进入餐厅室内；
 2. 收取离店收益：进门自动弹出『***的餐厅 — 这段时间餐厅获得的收入』结算框，
-   等待金币跳字动画后点击黄色【确定】(restaurant_income_confirm)；
+   等待金币跳字动画后点击黄色【确定】(`restaurant_income_confirm`)；
 3. 选择食谱与补充食材/开始经营：
-   - 室内按 R 复位到餐厅内门口 -> 走向左侧前台菜单电脑 (`up 0.45s -> left 1.35s`) -> 点击菜单按钮 (action_restaurant_menu) 打开『今日菜单』；
+   - 室内按 R 复位到餐厅内门口 -> 走向左侧前台菜单电脑 (`up 0.45s -> left 1.35s`) -> 点击菜单按钮 (`action_restaurant_menu`) 打开『今日菜单』；
    - 若检测到菜品槽位未选满（存在空 `+` 槽位），自动打开编辑菜单补齐已解锁食谱并保存；
-   - 检测右下角经营主按钮区：无论是『休息中』状态下的亮黄色【开始经营】(btn_restaurant_start)，
-     还是『营业中』食材消耗后亮起的亮黄色【补充食材】(btn_restaurant_supplement)，
-     只要通过亮黄色彩校验（食材不足/可补货），立即点击并在花费确认弹窗点击【确定】(popup_confirm)，确保食材时刻充足持续产出金币！
-4. 安全出门回农场：关闭菜单界面 -> 室内 R 复位到门口 -> 向下走出门垫 (`down 1.35s`)，
+   - 检测右下角经营主按钮区：无论是『休息中』状态下的亮黄色【开始经营】(`btn_restaurant_start`)，
+     还是『营业中』食材消耗后亮起的亮黄色【补充食材】(`btn_restaurant_supplement`)，
+     只要通过亮黄色彩校验（食材不足/可补货），立即点击并在花费确认弹窗点击【确定】(`popup_confirm`)，确保处于【营业中】且食材充足！
+4. 自动接待门口红毯排队贵宾（`auto_receive_guests: true`，单客高额金币收益）：
+   - 确认餐厅处于【营业中】后，室内按 R 复位至入口红毯右端，沿红毯向左逐位巡检排队的皇冠贵宾；
+   - 识别右下角迎宾鞠躬 `Q` 按钮 (`btn_receive_guest_q`) 与左上角贵宾卡橙红倒计时条（区分『可被邀请』与『等位中...』），
+     逐一按 `Q` 邀请全部排队贵宾落座用餐并秒领高额邀请金币；
+5. 安全出门回农场：室内 R 复位到门口 -> 向下走出门垫 (`down 1.35s`)，
    自动处理『场景内还有藏品未拾取，确定要离开吗？』确认框，等待转场加载完成后复位至农场中心木桥。
 """
 
@@ -33,16 +37,17 @@ logger = logging.getLogger(__name__)
 
 
 class RestaurantTask(BaseFarmTask):
-    """星宝餐厅进店收币、食谱检查、添加食材/开始经营与出门闭环任务。"""
+    """星宝餐厅进店收币、食谱检查、补满食材/开始经营、自动接待红毯贵宾与出门闭环任务。"""
 
     name = "restaurant"
-    display_name = "星宝餐厅室内经营（食谱/补食材/收币/出门）"
+    display_name = "星宝餐厅室内经营（收币/补食材/接待贵宾/出门）"
 
     def run(self, bot: "FarmBot") -> int:
         navigate = bool(self.cfg.get("navigate_from_origin", True))
         auto_supplement = bool(self.cfg.get("auto_supplement_ingredients", True))
         auto_fill_recipes = bool(self.cfg.get("auto_fill_recipes", True))
-        edge_th = float(self.cfg.get("edge_threshold", 0.38))
+        auto_receive_guests = bool(self.cfg.get("auto_receive_guests", True))
+        edge_th = float(self.cfg.get("edge_threshold", 0.33))
 
         actions = 0
         if navigate:
@@ -57,7 +62,7 @@ class RestaurantTask(BaseFarmTask):
             # 1. 处理进门自动弹出的离店金币收益结算弹窗
             actions += self._claim_offline_income(bot)
 
-            # 2. 室内按 R 复位至餐厅门口，前往左侧前台菜单电脑打开『今日菜单』
+            # 2. 室内按 R 复位至餐厅门口，前往左侧前台菜单电脑打开『今日菜单』开启营业/补满食材
             bot.trigger_r_reset()
             bot.move("up", 0.45)
             bot.move("left", 1.35)
@@ -84,6 +89,10 @@ class RestaurantTask(BaseFarmTask):
                     actions += self._start_or_supplement_ingredients(bot)
 
             bot.close_modals()
+
+            # 4. 在餐厅【营业中】状态下，自动沿入口红毯接待全部排队皇冠贵宾
+            if auto_receive_guests:
+                actions += self._receive_vip_guests(bot)
         finally:
             if navigate:
                 bot.exit_interior_room(room_name="星宝餐厅")
@@ -91,7 +100,7 @@ class RestaurantTask(BaseFarmTask):
         return actions
 
     def _navigate_and_enter_restaurant(self, bot: "FarmBot", edge_th: float) -> bool:
-        """从农场中心木桥出发，登上餐厅木露台并踏上两根蓝门柱中间的蓝色门垫点击进门（支持一次自动复位重试）。"""
+        """从农场中心木桥出发，拾级登上餐厅弧形木楼梯与木露台，踏上两根蓝门柱中央的蓝色门垫点击进门。"""
         for attempt in range(2):
             logger.info("复位至中心桥原点并前往西侧【星宝餐厅】大门 (尝试 %d/2)...", attempt + 1)
             bot.reset_to_origin(cancel_hold=(attempt == 0))
@@ -102,16 +111,18 @@ class RestaurantTask(BaseFarmTask):
             bot.move("up", 0.85)
             bot.move("left", 1.60)
             bot.move("up", 0.75)
-            bot.move("down", 0.38)
-            bot.move("left", 0.42)
-            bot.move("up", 0.55)
+            # 对准弧形木楼梯中线拾级而上，再沿斜向木露台踏入两根蓝门柱中央的蓝色门垫
+            bot.move("right", 0.48)
+            bot.move("up", 0.98)
+            bot.move("left", 1.55)
+            bot.move("down", 0.32)
+            bot.move("up", 0.48)
             time.sleep(0.45)
 
             if bot.dry_run:
                 logger.info("[模拟运行 DRY-RUN] 已抵达星宝餐厅门垫，计划点击进门。")
                 return True
 
-            # 查找右下角开门进入按钮 (action_enter_door)，覆盖门柱前后左右的二维微步校准
             nudges = [
                 (None, 0.0),
                 ("left", 0.24),
@@ -126,7 +137,7 @@ class RestaurantTask(BaseFarmTask):
                     time.sleep(0.32)
                 scr = bot.screenshot()
                 door_btn = bot.vision.find_one(
-                    scr, "action_enter_door", threshold=edge_th, roi=_action_button_roi(scr), edge=True
+                    scr, "action_enter_door", threshold=min(edge_th, 0.33), roi=_action_button_roi(scr), edge=True
                 )
                 if door_btn is not None:
                     logger.info("识别到星宝餐厅【进门按钮】(置信度 %.2f)，点击进入餐厅室内！", door_btn.score)
@@ -156,7 +167,6 @@ class RestaurantTask(BaseFarmTask):
             roi: ROI = (int(w * 0.38), int(h * 0.62), int(w * 0.62), int(h * 0.82))
             btn = bot.vision.find_one(scr, "restaurant_income_confirm", threshold=0.76, roi=roi)
             if btn is not None and _is_yellow_button(scr, btn):
-                # 等待金币飞入计数动画稳定后再点击确定
                 time.sleep(0.65)
                 logger.info("收取星宝餐厅离店金币与经验收益，点击【确定】。")
                 bot.tap_match(btn, wait_after=False)
@@ -169,24 +179,20 @@ class RestaurantTask(BaseFarmTask):
         """若今日菜单存在空置菜品槽位（白色底盘中央带灰色 + 号），自动进入编辑选满食谱并保存。"""
         scr = bot.screenshot()
         h, w = scr.shape[:2]
-        # 检查第 1 个食谱槽位 (0.766*W, 0.365*H) 是否几乎全白空槽（已选菜品会有彩色食物图标）
         slot1 = scr[int(h * 0.335) : int(h * 0.395), int(w * 0.748) : int(w * 0.786)]
         if slot1.size == 0:
             return 0
         color_std = float(slot1.std())
         if color_std > 22.0:
-            # 已有彩色食谱配置（如 5/5 满配菜单），无需改动玩家精心搭配的食谱组合
             return 0
 
         logger.info("检测到今日菜单食谱槽位为空，尝试自动点选已解锁食谱并保存...")
         actions = 0
-        # 点击左侧食谱列表前 5 个候选菜品槽位（左侧食谱书展开后位于画面左中区域）
         for rx, ry in ((0.22, 0.34), (0.34, 0.34), (0.46, 0.34), (0.22, 0.52), (0.34, 0.52)):
             bot.tap_point(int(w * rx), int(h * ry), label="选择食谱槽位")
             actions += 1
             time.sleep(0.35)
 
-        # 点击菜单面板上的【保存】按钮 (0.873*W, 0.573*H)
         bot.tap_point(int(w * 0.873), int(h * 0.573), label="保存菜单食谱")
         actions += 1
         time.sleep(0.6)
@@ -205,7 +211,6 @@ class RestaurantTask(BaseFarmTask):
                 target_match = m
                 break
 
-        # 色彩兜底：若模板因微小字号差异未命中，但该主按钮区呈现标准亮黄色（非满食材灰色），同样触发点击
         if target_match is None:
             patch = scr[int(h * 0.795) : int(h * 0.840), int(w * 0.790) : int(w * 0.885)]
             if patch.size > 0:
@@ -229,7 +234,6 @@ class RestaurantTask(BaseFarmTask):
         actions = 1
         time.sleep(0.75)
 
-        # 在弹出的『是否花费 xxx 开始经营/补充食材？』对话框中点击亮黄色【确定】(popup_confirm)
         confirm_scr = bot.screenshot()
         confirm_roi: ROI = (int(w * 0.48), int(h * 0.52), int(w * 0.68), int(h * 0.70))
         confirm = bot.vision.find_one(confirm_scr, "popup_confirm", threshold=0.74, roi=confirm_roi)
@@ -240,3 +244,73 @@ class RestaurantTask(BaseFarmTask):
             time.sleep(0.9)
 
         return actions
+
+    @staticmethod
+    def _has_uninvited_guest_bar(screen: np.ndarray) -> bool:
+        """检测左上角贵宾信息卡下方是否存在『可被其他人邀请』珊瑚红倒计时条（已邀请变为灰色『等位中...』后该红条立即消失）。"""
+        h, w = screen.shape[:2]
+        patch = screen[int(h * 0.335) : int(h * 0.382), int(w * 0.025) : int(w * 0.104)]
+        if patch.size == 0:
+            return False
+        b = patch[:, :, 0].astype(np.int32)
+        g = patch[:, :, 1].astype(np.int32)
+        r = patch[:, :, 2].astype(np.int32)
+        coral_red = float(np.mean((r > 180) & (r - g > 50) & (r - b > 60)))
+        return coral_red > 0.025
+
+    def _receive_vip_guests(self, bot: "FarmBot") -> int:
+        """从餐厅室内门口按 R 复位出发，沿左侧迎宾红毯逐位按 Q 接待排队皇冠贵宾落座用餐。"""
+        if bot.dry_run:
+            logger.info("[模拟运行 DRY-RUN] 计划沿餐厅入口红毯自动接待排队贵宾。")
+            return 1
+
+        logger.info("[星宝餐厅 · 接待客人] 复位至入口红毯右端，巡检并接待排队贵宾...")
+        bot.trigger_r_reset()
+        invited = 0
+
+        carpet_steps = (
+            ("left", 0.40),
+            ("left", 0.38),
+            ("left", 0.38),
+            ("left", 0.38),
+            ("left", 0.34),
+            ("right", 0.48),
+            ("right", 0.48),
+        )
+        for move_dir, move_sec in carpet_steps:
+            if bot.should_stop:
+                break
+            bot.move(move_dir, move_sec)
+            time.sleep(0.28)
+
+            # 同一红毯站位若有相邻两位未接待贵宾，最多连续按 Q 两次
+            for _ in range(2):
+                if bot.should_stop:
+                    break
+                scr = bot.screenshot()
+                h, w = scr.shape[:2]
+                q_roi: ROI = (int(w * 0.76), int(h * 0.66), int(w * 0.88), int(h * 0.85))
+                guest_q = bot.vision.find_one(
+                    scr, "btn_receive_guest_q", threshold=0.55, roi=q_roi, edge=True
+                )
+                if guest_q is None:
+                    break
+                if not self._has_uninvited_guest_bar(scr):
+                    # 当前选中的贵宾已是『等位中...』正在走向餐桌，继续横移检查下一位
+                    break
+
+                logger.info(
+                    "[星宝餐厅 · 接待客人] 识别到待接待红毯贵宾 (Q钮置信度=%.2f)，按 Q 邀请落座用餐！",
+                    guest_q.score,
+                )
+                bot._trigger_q(scr)
+                invited += 1
+                time.sleep(0.80)
+                if not bot.is_main_hud_visible():
+                    bot.close_modals(max_attempts=2)
+
+        if invited > 0:
+            logger.info("[星宝餐厅 · 接待客人] 本轮共成功接待 %d 位红毯贵宾落座用餐！", invited)
+        else:
+            logger.info("[星宝餐厅 · 接待客人] 当前红毯暂无待接待的新贵宾。")
+        return invited
