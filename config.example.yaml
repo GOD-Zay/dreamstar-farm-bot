@@ -98,8 +98,8 @@ tasks:
     do_crop_harvest: true
     do_crop_plant: true
     do_crop_water: true
-    # 开启仙品中心绕行保护，防止小推车碰触收割东区珍稀巨花（如霸王吞吞花）
-    avoid_centerpiece: true
+    # 是否开启仙品绕行保护（默认 false：照常收获霸王吞吞花等仙品巨花；如需保留不收可设为 true）
+    avoid_centerpiece: false
     # 开启完工三视角视觉自检与定点回访补漏闭环（确保 0 漏收、0 空地、0 缺水）
     self_check: true
     max_self_check_rounds: 3

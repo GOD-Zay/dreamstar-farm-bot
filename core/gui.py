@@ -96,14 +96,14 @@ def extract_selections_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         do_crop_w = bool(cart_cfg.get("do_crop_water", crop_default))
         do_ranch_h = bool(cart_cfg.get("do_ranch_harvest", ranch_default))
         do_ranch_f = bool(cart_cfg.get("do_ranch_feed", ranch_default))
-        protect_rare = bool(cart_cfg.get("avoid_centerpiece", True))
+        protect_rare = bool(cart_cfg.get("avoid_centerpiece", False))
     else:
         do_crop_h = bool(pf_legacy and pf_cfg.get("do_harvest", True)) or ("harvest" in enabled)
         do_crop_p = bool(pf_legacy and pf_cfg.get("do_plant", True)) or ("plant" in enabled)
         do_crop_w = bool(pf_legacy and pf_cfg.get("do_water", True)) or ("water" in enabled)
         do_ranch_h = bool(ranch_legacy and ranch_cfg.get("do_harvest", True))
         do_ranch_f = bool(ranch_legacy and ranch_cfg.get("do_feed", True))
-        protect_rare = bool(cart_cfg.get("avoid_centerpiece", True))
+        protect_rare = bool(cart_cfg.get("avoid_centerpiece", False))
 
     return {
         # 农田小推车细粒度开关
@@ -188,8 +188,8 @@ def build_runtime_config(base_cfg: Dict[str, Any], selections: Dict[str, Any]) -
         r_cfg["auto_receive_guests"] = bool(r_cfg.get("auto_receive_guests", True))
         r_cfg["auto_invite_new_guests"] = bool(r_cfg.get("auto_invite_new_guests", True))
 
-    # 7. 农耕小推车统一执行：农田（收菜/种菜/浇水/仙品绕行）+ 牧场（收获动物产物/自动补满饲料）
-    protect_rare = bool(selections.get("protect_rare_crop", True))
+    # 7. 农耕小推车统一执行：农田（收菜/种菜/浇水，默认收获霸王花等全部作物）+ 牧场（收获动物产物/自动补满饲料）
+    protect_rare = bool(selections.get("protect_rare_crop", False))
     crop_h = bool(selections.get("do_crop_harvest"))
     crop_p = bool(selections.get("do_crop_plant"))
     crop_w = bool(selections.get("do_crop_water"))
@@ -473,7 +473,7 @@ class DreamStarFarmGUI:
         ttk.Checkbutton(crop_card, text="小推车收菜（全田48格成熟收获）", variable=self.bool_vars["do_crop_harvest"], style="Card.TCheckbutton").grid(row=0, column=0, sticky="w", pady=2)
         ttk.Checkbutton(crop_card, text="小推车种菜（车上持种自动连播）", variable=self.bool_vars["do_crop_plant"], style="Card.TCheckbutton").grid(row=0, column=1, sticky="w", pady=2)
         ttk.Checkbutton(crop_card, text="小推车浇水（干涸地块自动浇水）", variable=self.bool_vars["do_crop_water"], style="Card.TCheckbutton").grid(row=1, column=0, sticky="w", pady=2)
-        ttk.Checkbutton(crop_card, text="保护仙品巨花（绕开霸王吞吞花）", variable=self.bool_vars["protect_rare_crop"], style="Card.TCheckbutton").grid(row=1, column=1, sticky="w", pady=2)
+        ttk.Checkbutton(crop_card, text="保护仙品巨花（默认不勾=照常收获霸王吞吞花）", variable=self.bool_vars["protect_rare_crop"], style="Card.TCheckbutton").grid(row=1, column=1, sticky="w", pady=2)
 
         # 2. 牧场小推车、宠物与码头卡片
         ranch_card = ttk.LabelFrame(left_col, text="【牧场小推车养殖、宠物与码头宝箱】", style="Card.TLabelframe", padding=(12, 6))
@@ -789,7 +789,7 @@ class DreamStarFarmGUI:
             var.set(k in target)
 
     def _preset_full_daily(self) -> None:
-        self.bool_vars["protect_rare_crop"].set(True)
+        self.bool_vars["protect_rare_crop"].set(False)
         self._set_all_tasks(
             [
                 "do_crop_harvest",
@@ -815,7 +815,7 @@ class DreamStarFarmGUI:
         self._set_all_tasks(["do_mf_harvest", "do_mf_sell"])
 
     def _preset_crops_only(self) -> None:
-        self.bool_vars["protect_rare_crop"].set(True)
+        self.bool_vars["protect_rare_crop"].set(False)
         self._set_all_tasks(["do_crop_harvest", "do_crop_plant", "do_crop_water"])
 
     def _preset_ranch_fish(self) -> None:
@@ -825,7 +825,7 @@ class DreamStarFarmGUI:
         self._set_all_tasks(["task_restaurant", "task_cabin"])
 
     def _preset_cart_combo(self) -> None:
-        self.bool_vars["protect_rare_crop"].set(True)
+        self.bool_vars["protect_rare_crop"].set(False)
         self._set_all_tasks(
             [
                 "do_crop_harvest",

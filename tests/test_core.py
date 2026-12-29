@@ -309,12 +309,14 @@ class TestDreamStarFarmBot(unittest.TestCase):
     def test_gui_unified_cart_selection_and_graceful_stop(self) -> None:
         """验证 GUI 勾选收菜/种菜/浇水/牧场均统一编译为小推车 cart 任务参数及优雅停止机制。"""
         base_cfg = load_config("config.example.yaml")
+        self.assertFalse(base_cfg["tasks"]["cart"]["avoid_centerpiece"])
+        self.assertFalse(extract_selections_from_config(base_cfg)["protect_rare_crop"])
 
         sel_harvest_fish = {
             "do_crop_harvest": True,
             "do_crop_plant": False,
             "do_crop_water": False,
-            "protect_rare_crop": True,
+            "protect_rare_crop": False,
             "do_ranch_harvest": True,
             "do_ranch_feed": False,
             "task_pet": False,
@@ -340,7 +342,7 @@ class TestDreamStarFarmBot(unittest.TestCase):
         self.assertTrue(built["tasks"]["cart"]["do_crop_harvest"])
         self.assertFalse(built["tasks"]["cart"]["do_crop_plant"])
         self.assertFalse(built["tasks"]["cart"]["do_crop_water"])
-        self.assertTrue(built["tasks"]["cart"]["avoid_centerpiece"])
+        self.assertFalse(built["tasks"]["cart"]["avoid_centerpiece"])
         self.assertTrue(built["tasks"]["cart"]["do_ranch_harvest"])
         self.assertFalse(built["tasks"]["cart"]["do_ranch_feed"])
         self.assertEqual(built["tasks"]["fishing"]["max_catches"], 20)
@@ -404,9 +406,12 @@ class TestDreamStarFarmBot(unittest.TestCase):
             watered_frame[324:336, 66:126] = (242, 188, 105)
             self.assertEqual(cart._classify_plot_card(bot, watered_frame), "watered")
 
-            # 5. 贴上霸王吞吞花标签 -> protected
+            # 5. 贴上霸王吞吞花标签：默认 avoid_centerpiece=False 返回 bawanghua（驻留满 0.85s 若未成熟变空地则直接放行，不卡无水条死循环）；显式开启保护时返回 protected
             prot_frame = watered_frame.copy()
             paste(prot_frame, p_protect, (40, 210))
+            self.assertEqual(cart._classify_plot_card(bot, prot_frame), "bawanghua")
+            self.assertFalse(cart._is_plot_goal_satisfied("bawanghua", True, True, True, elapsed=0.20))
+            self.assertTrue(cart._is_plot_goal_satisfied("bawanghua", True, True, True, elapsed=0.90))
             self.assertEqual(cart._classify_plot_card(bot, prot_frame, avoid_centerpiece=True), "protected")
 
             # 6. 视觉自检：深绯红花头上的霸王吞吞花菜篮与深蓝鱼塘水面伪水壶应被排除，普通泥土地块气泡应被精准检出

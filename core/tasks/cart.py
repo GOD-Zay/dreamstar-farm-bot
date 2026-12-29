@@ -73,7 +73,7 @@ class FarmCartTask(BaseFarmTask):
         any_ranch = do_ranch_harvest or do_ranch_feed
 
         do_fishing = bool(self.cfg.get("do_fishing", False))
-        avoid_centerpiece = bool(self.cfg.get("avoid_centerpiece", True))
+        avoid_centerpiece = bool(self.cfg.get("avoid_centerpiece", False))
         self_check_enabled = bool(self.cfg.get("self_check", True))
         max_check_rounds = max(1, int(self.cfg.get("max_self_check_rounds", 3)))
         fish_wait_sec = float(self.cfg.get("stationary_fish_sec", 25.0))
@@ -219,26 +219,48 @@ class FarmCartTask(BaseFarmTask):
                     if not ok:
                         unconfirmed.append((row, 2))
         else:
-            logger.info("[小推车·东区] 未开启仙品绕行，逐格纵扫东区全部 16 格 (Cols 1..2 × Rows 1..8)...")
-            for col in (1, 2):
-                going_north = (col == 1)
-                rows_order = range(1, FARM_ROWS + 1) if going_north else range(FARM_ROWS, 0, -1)
-                for idx, row in enumerate(rows_order):
+            logger.info("[小推车·东区] 默认全收模式（含霸王吞吞花等仙品），逐格纵扫东区全部地块 (Cols 1..2)...")
+            ok, cnt = self._dwell_on_current_plot(
+                bot, (1, 1), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece=False
+            )
+            actions += cnt
+            if not ok:
+                unconfirmed.append((1, 1))
+
+            north_steps_taken = 0
+            for row in range(2, FARM_ROWS + 1):
+                if bot.should_stop:
+                    return actions, unconfirmed
+                self._step_row_north(bot, 1)
+                north_steps_taken += 1
+                if row >= 6:
+                    time.sleep(PLOT_ENTRY_SETTLE_SEC)
+                    if self._classify_plot_card(bot, bot.screenshot(), avoid_centerpiece=False) == "none":
+                        # 已触及北端沙地边界，退回最北格准备精准西移进入 Col 2 最北格
+                        self._step_row_south(bot, 1)
+                        north_steps_taken -= 1
+                        break
+                ok, cnt = self._dwell_on_current_plot(
+                    bot, (row, 1), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece=False
+                )
+                actions += cnt
+                if not ok:
+                    unconfirmed.append((row, 1))
+
+            if not bot.should_stop:
+                self._step_col_west(bot, 1)
+                top_row = 1 + max(1, north_steps_taken)
+                for idx, row in enumerate(range(top_row, 0, -1)):
                     if bot.should_stop:
                         return actions, unconfirmed
+                    if idx > 0:
+                        self._step_row_south(bot, 1)
                     ok, cnt = self._dwell_on_current_plot(
-                        bot, (row, col), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece=False
+                        bot, (row, 2), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece=False
                     )
                     actions += cnt
                     if not ok:
-                        unconfirmed.append((row, col))
-                    if idx < FARM_ROWS - 1:
-                        if going_north:
-                            self._step_row_north(bot, 1)
-                        else:
-                            self._step_row_south(bot, 1)
-                if col < 2:
-                    self._step_col_west(bot, 1)
+                        unconfirmed.append((row, 2))
 
         if bot.should_stop:
             return actions, unconfirmed
@@ -290,19 +312,18 @@ class FarmCartTask(BaseFarmTask):
 
     # ==================== 单格驻留状态机（原地完成 收菜 -> 种菜 -> 浇水） ====================
     def _classify_plot_card(
-        self, bot: "FarmBot", screen: np.ndarray, avoid_centerpiece: bool = True
+        self, bot: "FarmBot", screen: np.ndarray, avoid_centerpiece: bool = False
     ) -> str:
         """读取左上角地块白色信息卡，精确返回当前格子实时状态：
-        'none' (未踩在农田格上) | 'protected' (仙品巨花) | 'empty' (空地 4级农田) |
-        'watered' (已种且天蓝水条充盈，100%完工) | 'pending' (成熟待收 或 刚种下干涸待浇水)
+        'none' (未踩在农田格上) | 'protected' (开启绕行时的仙品巨花) | 'bawanghua' (默认全收模式下的仙品巨花，无水条) |
+        'empty' (空地 4级农田) | 'watered' (已种且天蓝水条充盈，100%完工) | 'pending' (成熟待收 或 刚种下干涸待浇水)
         """
         if not _has_white_info_card(screen):
             return "none"
 
-        if avoid_centerpiece:
-            card_roi = _info_card_roi(screen)
-            if bot.vision.find_one(screen, "protect_bawanghua", threshold=0.78, roi=card_roi) is not None:
-                return "protected"
+        card_roi = _info_card_roi(screen)
+        if bot.vision.find_one(screen, "protect_bawanghua", threshold=0.78, roi=card_roi) is not None:
+            return "protected" if avoid_centerpiece else "bawanghua"
 
         h, w = screen.shape[:2]
         lower_card = screen[int(h * 0.375) : int(h * 0.408), int(w * 0.025) : int(w * 0.095)]
@@ -326,6 +347,9 @@ class FarmCartTask(BaseFarmTask):
     ) -> bool:
         if state == "protected":
             return True
+        if state == "bawanghua":
+            # 霸王吞吞花无浇水条：成熟时小推车驶上 0.85s 内会自动收获变为空地继续种/浇；若 0.85s 后仍为霸王花说明尚未成年/成熟，无需浇水直接放行
+            return (not do_harvest) or (elapsed >= 0.85)
         if state == "none":
             return False
         if do_plant and do_water:
@@ -346,7 +370,7 @@ class FarmCartTask(BaseFarmTask):
         do_plant: bool,
         do_water: bool,
         seed_tpl: str,
-        avoid_centerpiece: bool = True,
+        avoid_centerpiece: bool = False,
         max_wait_sec: float = 3.80,
         settle_first: bool = True,
     ) -> Tuple[bool, int]:
@@ -607,6 +631,14 @@ class FarmCartTask(BaseFarmTask):
             if approx_coord[1] >= 3:
                 bot.move("left", 0.22, wait_after=True)
             return "protected", 0
+        if state == "bawanghua":
+            if not do_harvest:
+                return "watered", 0
+            time.sleep(0.65)
+            state_after = self._classify_plot_card(bot, bot.screenshot(), avoid_centerpiece)
+            if state_after == "bawanghua":
+                return "watered", 0
+            state = state_after
         if self._is_plot_goal_satisfied(state, do_harvest, do_plant, do_water, elapsed=0.25):
             return state, 0
 
@@ -1014,7 +1046,7 @@ class FarmCartTask(BaseFarmTask):
             bot.move("left", ROW_STEP_RIGHT_SEC, wait_after=True)
 
     def _navigate_cart_from_mount_to_rc(
-        self, bot: "FarmBot", target_row: int, target_col: int, avoid_centerpiece: bool = True
+        self, bot: "FarmBot", target_row: int, target_col: int, avoid_centerpiece: bool = False
     ) -> None:
         """从刚挂载小推车的桥前原点安全导航至任意指定 `(target_row, target_col)`，全程绕开 (2..3, 2) 仙品保护区。"""
         self._step_from_mount_to_r1_c1(bot)
