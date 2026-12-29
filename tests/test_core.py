@@ -344,6 +344,11 @@ class TestDreamStarFarmBot(unittest.TestCase):
         self.assertTrue(built["tasks"]["cart"]["do_ranch_harvest"])
         self.assertFalse(built["tasks"]["cart"]["do_ranch_feed"])
         self.assertEqual(built["tasks"]["fishing"]["max_catches"], 20)
+        self.assertTrue(built["drivers"]["pc"]["background_mode"])
+
+        pc_drv = create_driver("pc", built["drivers"])
+        self.assertIsInstance(pc_drv, WindowsPCDriver)
+        self.assertTrue(pc_drv.background_mode)
 
         restored = extract_selections_from_config(built)
         self.assertTrue(restored["do_crop_harvest"])
@@ -421,14 +426,13 @@ class TestDreamStarFarmBot(unittest.TestCase):
             assert defect is not None
             self.assertEqual((defect.x, defect.y), c_normal)
 
-            # 7. 桥头全景 5×8 透视单应性矩阵自检：无气泡空地暖褐泥土应能直接定位出 (row, col)
-            bridge_frame = np.full((939, 1616, 3), (150, 95, 85), dtype=np.uint8)  # 默认全湿紫蓝土 (B>R)
+            # 7. 桥头全景 5×8 透视单应性矩阵自检：悬浮水壶/菜篮气泡应能通过逆透视直接反解出精确 (row, col)
+            bridge_frame = np.full((939, 1616, 3), 35, dtype=np.uint8)
             H, _ = cart._bridge_farm_homography(1616, 939)
-            # 将 (Row 6, Col 4) 填充为未种植/未浇水暖褐干土 BGR=(105, 118, 138)
-            quad_6_4 = cv2.perspectiveTransform(
-                np.float32([[[3.1, 5.1], [3.9, 5.1], [3.9, 5.9], [3.1, 5.9]]]), H
-            )[0].astype(np.int32)
-            cv2.fillConvexPoly(bridge_frame, quad_6_4, (105, 118, 138))
+            pt_6_4 = cv2.perspectiveTransform(np.float32([[[3.5, 5.5]]]), H)[0][0]
+            bx = int(round(pt_6_4[0] + 1616 * 0.008)) - p_basket.shape[1] // 2
+            by = int(round(pt_6_4[1] - 939 * 0.074)) - p_basket.shape[0] // 2
+            paste(bridge_frame, p_basket, (bx, by))
             bridge_defects = cart._detect_bridge_farm_defects(
                 bot, bridge_frame, do_harvest=True, do_plant=True, do_water=True, avoid_centerpiece=True
             )

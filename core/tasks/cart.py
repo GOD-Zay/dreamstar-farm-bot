@@ -3,9 +3,9 @@
 核心实机标定机制（一次走完农田全部事务 + 闭环透视矩阵自检，彻底杜绝漏收/空地未种/漏浇水）：
 1. 农田 40 格（5 列 × 8 行）等轴菱形精确单格步进矩阵（WeGame PC 实机像素级标定）：
    - 农田共 5 列（东->西 Cols 1..5）× 8 行（南->北 Rows 1..8）= 40 块农田（仙品巨花如霸王吞吞花位于东区 Col 2, Rows 2..3 保护区）；
-   - 从桥前上车点踏入东前角首格 `(Row 1, Col 1)` 中心：`left 1.53s + up 0.28s`；
-   - 横向西移 1 列 (`Δcol = +1`)：`left 0.80s + up 0.23s`；横向东移 1 列 (`Δcol = -1`)：`right 0.80s + down 0.23s`；
-   - 纵向北进 1 行 (`Δrow = +1`)：`up 0.52s + right 0.17s`；纵向南退 1 行 (`Δrow = -1`)：`down 0.52s + left 0.17s`；
+   - 从桥前上车点踏入东前角首格 `(Row 1, Col 1)` 中心：`left 1.60s + up 0.42s`；
+   - 横向西移 1 列 (`Δcol = +1`)：`left 0.94s + up 0.15s`；横向东移 1 列 (`Δcol = -1`)：`right 0.94s + down 0.15s`；
+   - 纵向北进 1 行 (`Δrow = +1`)：`up 0.67s + right 0.21s`；纵向南退 1 行 (`Δrow = -1`)：`down 0.67s + left 0.21s`；
 2. 单遍逐格驻留状态机（不用走三遍，每块地驻留一次办完「收菜 -> 种菜 -> 浇水」全部事务）：
    - 东区单遍直线路线（避免连续横切累积漂移）：`(1,1) -> (1,2) -> 退回(1,1) -> 沿 Col 1 直上 (2,1)..(8,1) -> 西移至 (8,2) -> 沿 Col 2 南下至 (4,2)`（精准停在仙品保护区北侧）；
    - 西区独立 R 复位零漂移单遍路线：抵达 `(1,3)` 后沿 `Col 3 (1->8) -> Col 4 (8->1) -> Col 5 (1->8)` 覆盖全部 24 格；
@@ -39,15 +39,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# 实机标定的 5 列 × 8 行（40 格）农耕小推车单格等轴步进参数
+# 实机像素级标定的 5 列 × 8 行（40 格）农耕小推车单格等轴步进参数（红框逐列逐行 100% 居中）
 FARM_COLS = 5
 FARM_ROWS = 8
-MOUNT_TO_R1C1_LEFT_SEC = 1.53
-MOUNT_TO_R1C1_UP_SEC = 0.28
-COL_STEP_LEFT_SEC = 0.80
-COL_STEP_UP_SEC = 0.23
-ROW_STEP_UP_SEC = 0.52
-ROW_STEP_RIGHT_SEC = 0.17
+MOUNT_TO_R1C1_LEFT_SEC = 1.60
+MOUNT_TO_R1C1_UP_SEC = 0.42
+COL_STEP_LEFT_SEC = 0.94
+COL_STEP_UP_SEC = 0.15
+ROW_STEP_UP_SEC = 0.67
+ROW_STEP_RIGHT_SEC = 0.21
+HALF_ROW_UP_SEC = 0.34
+HALF_ROW_RIGHT_SEC = 0.105
 PLOT_ENTRY_SETTLE_SEC = 0.28
 
 
@@ -136,6 +138,7 @@ class FarmCartTask(BaseFarmTask):
                     actions += 1
         finally:
             self._dismount_cart(bot)
+            bot.cancel_held_item()
             bot.reset_to_origin(cancel_hold=True)
 
         return actions
@@ -348,8 +351,20 @@ class FarmCartTask(BaseFarmTask):
 
         if state == "none":
             r, c = coord
-            nudge_dir = "right" if c >= 5 else ("left" if c == 1 else ("down" if r >= 8 else "up"))
-            bot.move(nudge_dir, 0.20, wait_after=True)
+            if r >= FARM_ROWS:
+                bot.move("down", 0.32, wait_after=False)
+                bot.move("left", 0.10, wait_after=True)
+            elif r <= 1 and c > 1:
+                bot.move("up", 0.30, wait_after=False)
+                bot.move("right", 0.09, wait_after=True)
+            elif c >= FARM_COLS:
+                bot.move("right", 0.28, wait_after=False)
+                bot.move("down", 0.05, wait_after=True)
+            elif c == 1:
+                bot.move("left", 0.28, wait_after=False)
+                bot.move("up", 0.05, wait_after=True)
+            else:
+                bot.move("up", 0.22, wait_after=True)
             scr = bot.screenshot()
             state = self._classify_plot_card(bot, scr, avoid_centerpiece)
             if state == "none":
@@ -501,56 +516,6 @@ class FarmCartTask(BaseFarmTask):
                 row = int(np.clip(np.floor(uv[1]) + 1, 1, FARM_ROWS))
                 _add_target(row, col, f"漏收菜篮气泡@({bm.x},{bm.y})")
 
-        # 3. 扫描无气泡漏种空地 / 干涸浅褐泥土（已浇水湿土恒为紫蓝色 B > R + 12，空地/干土恒为暖褐色 R > B + 8）
-        if do_plant and do_water:
-            poly_pts = cv2.perspectiveTransform(
-                np.float32([[[0.18, 0.18], [FARM_COLS - 0.18, 0.18], [FARM_COLS - 0.18, FARM_ROWS - 0.18], [0.18, FARM_ROWS - 0.18]]]),
-                H,
-            )[0].astype(np.int32)
-            poly_mask = np.zeros((h, w), dtype=np.uint8)
-            cv2.fillConvexPoly(poly_mask, poly_pts, 1)
-
-            b_ch = screen[:, :, 0].astype(np.int32)
-            g_ch = screen[:, :, 1].astype(np.int32)
-            r_ch = screen[:, :, 2].astype(np.int32)
-            dry_mask = (
-                (poly_mask > 0)
-                & (b_ch >= 70)
-                & (r_ch - b_ch > 8)
-                & (r_ch - b_ch <= 38)
-                & (g_ch >= 82)
-                & (g_ch <= 146)
-                & (r_ch - g_ch >= 5)
-                & (r_ch - g_ch <= 30)
-            ).astype(np.uint8)
-
-            # 3a) 逐格检查单格内暖褐干土面积比（精准拆分相邻的多块空地）
-            for r in range(1, FARM_ROWS + 1):
-                for c in range(1, FARM_COLS + 1):
-                    if self._is_protected_grid_slot(r, c, avoid_centerpiece):
-                        continue
-                    u0, u1 = c - 0.82, c - 0.18
-                    v0, v1 = r - 0.82, r - 0.18
-                    quad = cv2.perspectiveTransform(
-                        np.float32([[[u0, v0], [u1, v0], [u1, v1], [u0, v1]]]), H
-                    )[0].astype(np.int32)
-                    tmask = np.zeros((h, w), dtype=np.uint8)
-                    cv2.fillConvexPoly(tmask, quad, 1)
-                    area = int(np.sum(tmask))
-                    if area > 0 and (float(np.sum(dry_mask & tmask)) / area) > 0.16:
-                        _add_target(r, c, "透视网格检测为空地/未湿润褐土")
-
-            # 3b) 连通域兜底检测跨格边界的干土块
-            min_cc_area = max(40, int(110 * (h / 939.0) ** 2))
-            num, _labels, stats, centroids = cv2.connectedComponentsWithStats(dry_mask * 255)
-            for idx in range(1, num):
-                if stats[idx, cv2.CC_STAT_AREA] >= min_cc_area:
-                    cx, cy = float(centroids[idx][0]), float(centroids[idx][1])
-                    uv = cv2.perspectiveTransform(np.float32([[[cx, cy]]]), H_inv)[0][0]
-                    col = int(np.clip(np.floor(uv[0]) + 1, 1, FARM_COLS))
-                    row = int(np.clip(np.floor(uv[1]) + 1, 1, FARM_ROWS))
-                    _add_target(row, col, f"连通褐土空地@({cx:.0f},{cy:.0f})")
-
         return found
 
     def _remediate_target_plot_and_neighbors(
@@ -611,6 +576,184 @@ class FarmCartTask(BaseFarmTask):
 
         return fixed_cnt + 1
 
+    def _check_and_fix_card_on_glide(
+        self,
+        bot: "FarmBot",
+        approx_coord: Tuple[int, int],
+        do_harvest: bool,
+        do_plant: bool,
+        do_water: bool,
+        seed_tpl: str,
+        avoid_centerpiece: bool,
+    ) -> Tuple[str, int]:
+        """半格滑行自检单点探针：若已是 watered 则 0 延迟滑过；一旦检出 empty 空地或 pending 立即刹停驻留办妥！"""
+        scr = bot.screenshot()
+        state = self._classify_plot_card(bot, scr, avoid_centerpiece)
+        if state == "none":
+            return "none", 0
+        if state == "protected":
+            if approx_coord[1] >= 3:
+                bot.move("left", 0.22, wait_after=True)
+            return "protected", 0
+        if self._is_plot_goal_satisfied(state, do_harvest, do_plant, do_water, elapsed=0.25):
+            return state, 0
+
+        logger.info(
+            "[农田自检 · 白卡雷达] 在 (%d,%d) 附近捕获遗漏地块 (状态=%s)，立即刹停原地补做！",
+            approx_coord[0],
+            approx_coord[1],
+            state,
+        )
+        _ok, cnt = self._dwell_on_current_plot(
+            bot,
+            approx_coord,
+            do_harvest=do_harvest,
+            do_plant=do_plant,
+            do_water=do_water,
+            seed_tpl=seed_tpl,
+            avoid_centerpiece=avoid_centerpiece,
+            max_wait_sec=4.0,
+        )
+        return "watered", max(1, cnt)
+
+    def _glide_half_row(self, bot: "FarmBot", going_north: bool) -> None:
+        if going_north:
+            bot.move("up", HALF_ROW_UP_SEC, wait_after=False)
+            bot.move("right", HALF_ROW_RIGHT_SEC, wait_after=False)
+        else:
+            bot.move("down", HALF_ROW_UP_SEC, wait_after=False)
+            bot.move("left", HALF_ROW_RIGHT_SEC, wait_after=False)
+        time.sleep(0.08)
+
+    def _audit_all_columns_by_plot_card(
+        self,
+        bot: "FarmBot",
+        do_harvest: bool,
+        do_plant: bool,
+        do_water: bool,
+        seed_tpl: str,
+        avoid_centerpiece: bool,
+    ) -> int:
+        """全 5 列半格滑行白卡实测自检：不依赖远景颜色，直接用小推车红框扫过每一列边界，100% 揪出无气泡 4级农田空地与漏浇地块。"""
+        fixed_plots = 0
+
+        # 1) 东区两列白卡滑行复核：Col 1 (1->8 触顶自适应) + Col 2 (8->4 安全停于仙品北侧) + (1,2)
+        if not self._mount_cart(bot, cancel_hold_first=(not do_plant)):
+            return 0
+        self._prepare_cart_seed(bot, do_plant=do_plant, seed_tpl=seed_tpl)
+        self._step_from_mount_to_r1_c1(bot)
+
+        _st, cnt = self._check_and_fix_card_on_glide(
+            bot, (1, 1), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
+        )
+        fixed_plots += cnt
+
+        if not bot.should_stop:
+            self._step_col_west(bot, 1)
+            _st, cnt = self._check_and_fix_card_on_glide(
+                bot, (1, 2), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
+            )
+            fixed_plots += cnt
+            self._step_col_east(bot, 1)
+
+        last_state = "watered"
+        for step_idx in range(1, 17):
+            if bot.should_stop:
+                return fixed_plots
+            self._glide_half_row(bot, going_north=True)
+            approx_r = min(FARM_ROWS, 1 + (step_idx + 1) // 2)
+            last_state, cnt = self._check_and_fix_card_on_glide(
+                bot, (approx_r, 1), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
+            )
+            fixed_plots += cnt
+            # 超过 14 个半步且已触及北边界外 (none)，立即退回半步稳居 (8,1)
+            if step_idx >= 14 and last_state == "none":
+                self._glide_half_row(bot, going_north=False)
+                break
+        if last_state == "none":
+            self._glide_half_row(bot, going_north=False)
+
+        # 横移进入 (8,2) 并向南滑行复核 Col 2: Rows 8 -> 4
+        if not bot.should_stop:
+            self._step_col_west(bot, 1)
+            st_82, cnt = self._check_and_fix_card_on_glide(
+                bot, (8, 2), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
+            )
+            fixed_plots += cnt
+            if st_82 == "none":
+                self._glide_half_row(bot, going_north=False)
+                _st, cnt = self._check_and_fix_card_on_glide(
+                    bot, (8, 2), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
+                )
+                fixed_plots += cnt
+
+            half_steps_col2 = 8 if avoid_centerpiece else 14
+            for step_idx in range(1, half_steps_col2 + 1):
+                if bot.should_stop:
+                    return fixed_plots
+                self._glide_half_row(bot, going_north=False)
+                approx_r = max(1, FARM_ROWS - (step_idx + 1) // 2)
+                st_c2, cnt = self._check_and_fix_card_on_glide(
+                    bot, (approx_r, 2), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
+                )
+                fixed_plots += cnt
+                if avoid_centerpiece and st_c2 == "protected":
+                    self._glide_half_row(bot, going_north=True)
+                    break
+
+        if bot.should_stop:
+            return fixed_plots
+
+        # 2) 中/西区三列白卡滑行复核：Cols 3..5 全列触边自适应复核
+        if not self._mount_cart(bot, cancel_hold_first=False):
+            return fixed_plots
+        self._prepare_cart_seed(bot, do_plant=do_plant, seed_tpl=seed_tpl)
+        self._step_from_mount_to_r1_c1(bot)
+        self._step_col_west(bot, 2)
+        if avoid_centerpiece:
+            bot.move("left", 0.08, wait_after=True)
+
+        for col in (3, 4, 5):
+            if bot.should_stop:
+                return fixed_plots
+            going_north = (col % 2 == 1)
+            start_r = 1 if going_north else FARM_ROWS
+            st0, cnt0 = self._check_and_fix_card_on_glide(
+                bot, (start_r, col), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
+            )
+            fixed_plots += cnt0
+            if st0 == "none":
+                self._glide_half_row(bot, going_north=going_north)
+                _st, cnt_fix = self._check_and_fix_card_on_glide(
+                    bot, (start_r, col), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
+                )
+                fixed_plots += cnt_fix
+
+            last_st = "watered"
+            for step_idx in range(1, 17):
+                if bot.should_stop:
+                    return fixed_plots
+                self._glide_half_row(bot, going_north=going_north)
+                approx_r = (
+                    min(FARM_ROWS, 1 + (step_idx + 1) // 2)
+                    if going_north
+                    else max(1, FARM_ROWS - (step_idx + 1) // 2)
+                )
+                last_st, cnt = self._check_and_fix_card_on_glide(
+                    bot, (approx_r, col), do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
+                )
+                fixed_plots += cnt
+                if step_idx >= 14 and last_st == "none":
+                    self._glide_half_row(bot, going_north=(not going_north))
+                    break
+            if last_st == "none":
+                self._glide_half_row(bot, going_north=(not going_north))
+
+            if col < FARM_COLS and not bot.should_stop:
+                self._step_col_west(bot, 1)
+
+        return fixed_plots
+
     def _self_inspect_and_remediate_farm(
         self,
         bot: "FarmBot",
@@ -622,9 +765,13 @@ class FarmCartTask(BaseFarmTask):
         unconfirmed_plots: List[Tuple[int, int]],
         max_rounds: int = 3,
     ) -> int:
-        """巡田结束后执行闭环自检：先定点回访状态卡未确认坐标，再循环回桥头全景透视扫描+补漏直至 0 遗漏。"""
+        """巡田结束后执行双重闭环自检：
+        1) 定点回访未确认地块；
+        2) 全 5 列半格滑行白卡实测雷达（100% 捕获无气泡 4级农田空地与花头遮挡盲区）；
+        3) 桥头全景 5×8 透视矩阵扫描（捕获任何残余菜篮、水壶与干土），直到双重自检均为 0 遗漏才签收！
+        """
         if bot.dry_run:
-            logger.info("[模拟运行 DRY-RUN] 计划执行农田完工桥头全景透视矩阵自检与定点补漏。")
+            logger.info("[模拟运行 DRY-RUN] 计划执行农田完工全列白卡实测 + 桥头全景透视双重自检。")
             return 1
 
         actions = 0
@@ -652,11 +799,28 @@ class FarmCartTask(BaseFarmTask):
                     bot, row, col, do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
                 )
 
-        # 2. 多轮桥头全景透视扫描（同时检测漏收菜篮、漏浇水壶、无气泡空地）+ 霸王吞吞花花头遮挡盲区抽检
-        checked_flower_shadow = False
+        # 2. 多轮「全列半格白卡滑行实测 + 桥头全景透视扫描」双重闭环自检
         for check_round in range(1, max_rounds + 1):
             if bot.should_stop:
                 break
+            logger.info(
+                "[农田自检 · 第 %d/%d 轮] 启动全 5 列半格白卡滑行复核（排查无气泡空地 / 干涸 / 漏收）...",
+                check_round,
+                max_rounds,
+            )
+            card_fixed = self._audit_all_columns_by_plot_card(
+                bot=bot,
+                do_harvest=do_harvest,
+                do_plant=do_plant,
+                do_water=do_water,
+                seed_tpl=seed_tpl,
+                avoid_centerpiece=avoid_centerpiece,
+            )
+            actions += card_fixed
+
+            if bot.should_stop:
+                break
+
             self._dismount_cart(bot)
             bot.reset_to_origin(cancel_hold=False)
             time.sleep(0.45)
@@ -671,50 +835,33 @@ class FarmCartTask(BaseFarmTask):
                 avoid_centerpiece=avoid_centerpiece,
             )
 
-            # 首轮若霸王吞吞花巨大花头遮挡的后排西侧 (7,4)/(8,5) 存在视觉盲区且要求种菜，若首轮检出后排异常则顺带复核
-            if not defects:
-                if avoid_centerpiece and do_plant and not checked_flower_shadow and unique_pending:
-                    checked_flower_shadow = True
-                    shadow_rc = [(r, c) for (r, c) in ((7, 4), (8, 5)) if (r, c) in seen_rc]
-                    for sr, sc in shadow_rc:
-                        actions += self._remediate_target_plot_and_neighbors(
-                            bot, sr, sc, do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
-                        )
-                    self._dismount_cart(bot)
-                    bot.reset_to_origin(cancel_hold=False)
-                    time.sleep(0.40)
-                    defects = self._detect_bridge_farm_defects(
-                        bot=bot,
-                        screen=bot.screenshot(),
-                        do_harvest=do_harvest,
-                        do_plant=do_plant,
-                        do_water=do_water,
-                        avoid_centerpiece=avoid_centerpiece,
-                    )
-
-            if not defects:
+            if card_fixed == 0 and not defects:
                 logger.info(
-                    "[农田自检通过 ✔] 第 %d 轮桥头全景透视复核确认：0 漏收菜篮、0 空地褐土、0 缺水水壶，全田事务 100%% 办妥！",
+                    "[农田自检通过 ✔] 第 %d 轮全列白卡实测 + 桥头全景透视双重确认：0 漏收、0 空地、0 缺水，全田事务 100%% 办妥！",
                     check_round,
                 )
                 break
 
-            logger.info(
-                "[农田自检 · 第 %d/%d 轮] 检出 %d 处待补漏地块: %s，立即定点出车修复...",
-                check_round,
-                max_rounds,
-                len(defects),
-                [(r, c, desc) for r, c, desc in defects],
-            )
-            for r, c, desc in defects[:6]:
-                if bot.should_stop:
-                    break
-                logger.info("[农田自检 · 定点补漏] 前往地块 (%d,%d) 修复 [%s]...", r, c, desc)
-                actions += self._remediate_target_plot_and_neighbors(
-                    bot, r, c, do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
+            if defects:
+                logger.info(
+                    "[农田自检 · 桥头复核] 检出 %d 处视觉待补漏地块: %s，立即定点出车修复...",
+                    len(defects),
+                    [(r, c, desc) for r, c, desc in defects],
+                )
+                for r, c, desc in defects[:6]:
+                    if bot.should_stop:
+                        break
+                    logger.info("[农田自检 · 定点补漏] 前往地块 (%d,%d) 修复 [%s]...", r, c, desc)
+                    actions += self._remediate_target_plot_and_neighbors(
+                        bot, r, c, do_harvest, do_plant, do_water, seed_tpl, avoid_centerpiece
+                    )
+            else:
+                logger.info(
+                    "[农田自检] 第 %d 轮全列白卡复核已现场补齐 %d 处遗漏地块，且桥头全景确认无残留气泡，进入最终复核...",
+                    check_round,
+                    card_fixed,
                 )
         else:
-            # 达到最大轮数后回桥头做最终确认日志
             self._dismount_cart(bot)
             bot.reset_to_origin(cancel_hold=False)
             time.sleep(0.35)

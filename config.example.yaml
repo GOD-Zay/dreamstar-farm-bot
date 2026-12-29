@@ -149,6 +149,8 @@ drivers:
   pc:
     window_title: "元梦之星"
     monitor_index: 1
+    # 开启 Win32 后台无感运行模式（不抢焦点、可被其他窗口完全遮挡、支持按显示器电源键关屏挂机；请勿最小化游戏窗口或按 Win+L 锁屏）
+    background_mode: true
 
   emulator:
     adb_path: "adb"

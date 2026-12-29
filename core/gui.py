@@ -81,6 +81,7 @@ def extract_selections_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
     fish_cfg = tasks_cfg.get("fishing", {}) or {}
     bless_cfg = tasks_cfg.get("bless", {}) or {}
     loop_cfg = cfg.get("loop", {}) or {}
+    pc_drv_cfg = (cfg.get("drivers", {}) or {}).get("pc", {}) or {}
 
     cart_enabled = "cart" in enabled
     pf_legacy = "patrol_farm" in enabled
@@ -135,6 +136,7 @@ def extract_selections_from_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "max_catches": int(fish_cfg.get("max_catches", 35)),
         "loop_enabled": False,
         "interval_sec": int(loop_cfg.get("interval_sec", 180)),
+        "background_mode": bool(pc_drv_cfg.get("background_mode", True)),
         "dry_run": bool(cfg.get("dry_run", False)),
     }
 
@@ -144,6 +146,10 @@ def build_runtime_config(base_cfg: Dict[str, Any], selections: Dict[str, Any]) -
     cfg = copy.deepcopy(base_cfg)
     cfg["platform"] = str(selections.get("platform", "pc"))
     cfg["dry_run"] = bool(selections.get("dry_run", False))
+
+    drivers_cfg = cfg.setdefault("drivers", {})
+    pc_cfg = drivers_cfg.setdefault("pc", {})
+    pc_cfg["background_mode"] = bool(selections.get("background_mode", pc_cfg.get("background_mode", True)))
 
     cfg.setdefault("loop", {})
     cfg["loop"]["interval_sec"] = max(10, int(selections.get("interval_sec", 180)))
@@ -346,6 +352,7 @@ class DreamStarFarmGUI:
             "task_hotspring",
             "task_sell",
             "loop_enabled",
+            "background_mode",
             "dry_run",
         ]
         for key in checkbox_keys:
@@ -358,7 +365,7 @@ class DreamStarFarmGUI:
         self.selected_count_var = tk.StringVar(value="")
 
         for k, var in self.bool_vars.items():
-            if k not in ("loop_enabled", "dry_run", "protect_rare_crop"):
+            if k not in ("loop_enabled", "background_mode", "dry_run", "protect_rare_crop"):
                 var.trace_add("write", lambda *_a: self._refresh_selected_summary())
 
     def _build_layout(self) -> None:
@@ -573,10 +580,17 @@ class DreamStarFarmGUI:
 
         ttk.Checkbutton(
             cfg_card,
+            text="PC 后台无感运行（不抢焦点、可被其他窗口完全遮挡、支持按显示器电源键关屏挂机；勿最小化游戏）",
+            variable=self.bool_vars["background_mode"],
+            style="Card.TCheckbutton",
+        ).grid(row=3, column=0, columnspan=4, sticky="w", pady=2)
+
+        ttk.Checkbutton(
+            cfg_card,
             text="模拟运行模式 (Dry-Run：仅截屏识别验证，不执行实际点击/移动)",
             variable=self.bool_vars["dry_run"],
             style="Card.TCheckbutton",
-        ).grid(row=3, column=0, columnspan=4, sticky="w", pady=2)
+        ).grid(row=4, column=0, columnspan=4, sticky="w", pady=2)
 
         # 启动 / 停止 / 保存大按钮栏
         ctrl_frame = tk.Frame(right_col, bg="#FFFFFF", highlightbackground="#CBD5E1", highlightthickness=1, padx=12, pady=10)
@@ -593,7 +607,7 @@ class DreamStarFarmGUI:
         ).pack(side=tk.LEFT)
         tk.Label(
             summary_row,
-            text="快捷键: F9 开始 / F10 停止（鼠标移至屏幕最左上角也可紧急中止）",
+            text="快捷键: F9 开始 / 全局 F10 随时停止（后台模式下不干扰你干其他事）",
             bg="#FFFFFF",
             fg="#64748B",
             font=("Microsoft YaHei UI", 8),
@@ -766,7 +780,7 @@ class DreamStarFarmGUI:
     def _set_all_tasks(self, enabled_keys: List[str]) -> None:
         target = set(enabled_keys)
         for k, var in self.bool_vars.items():
-            if k in ("loop_enabled", "dry_run", "protect_rare_crop"):
+            if k in ("loop_enabled", "background_mode", "dry_run", "protect_rare_crop"):
                 continue
             var.set(k in target)
 
@@ -832,6 +846,13 @@ class DreamStarFarmGUI:
     def _poll_log_queue(self) -> None:
         if self._closing:
             return
+        # 支持后台挂机时在任意窗口按 F10 (0x79) 全局一键安全停止
+        if os.name == "nt" and self.active_bot is not None:
+            try:
+                if ctypes.windll.user32.GetAsyncKeyState(0x79) & 0x8000:
+                    self.stop_execution()
+            except Exception:
+                pass
         try:
             for _ in range(80):
                 level, msg = self.log_queue.get_nowait()

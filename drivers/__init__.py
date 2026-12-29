@@ -27,6 +27,7 @@ def create_driver(platform: str, drivers_cfg: Dict[str, Any]) -> DeviceDriver:
         return WindowsPCDriver(
             window_title=cfg.get("window_title", "元梦之星"),
             monitor_index=int(cfg.get("monitor_index", 1)),
+            background_mode=bool(cfg.get("background_mode", True)),
         )
     if key == "emulator":
         return AndroidEmulatorDriver(
